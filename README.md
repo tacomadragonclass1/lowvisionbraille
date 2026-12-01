@@ -775,8 +775,16 @@ lowpass); there is no sample to ship. Tested in
 Added 2026-12-01, its own menu card (`?mode=piano` bookmarks it). **The same
 keyboard as the piano break** — F4–B5, built by the same `buildPiano()` from
 the same song range, the same engraved names, the same piano voice — with
-nothing to follow: no demonstration, no guide dot, no count, and no end. Every
-finger plays, chords included; a held key stays lit yellow until it is lifted.
+nothing to follow: no demonstration, no guide dot, no count, and no end.
+
+**It is fully multitouch.** Every finger is its own voice, so chords work, and
+a finger **dragged across the keys plays every key it crosses** (letting go of
+the last one as it goes). Sliding into the gap between keys silences that
+finger until it reaches the next key. A held key stays lit yellow until it is
+lifted. Fingers come in through **touch events**, one entry per finger, with
+`elementFromPoint` under each one on every move; mouse and pen use pointer
+events with capture released, so they glide the same way. The piano *break*
+does not glide — a drag there would run up its note count.
 It owns the screen until the adult takes it back with the ⌂, like Rhythm and
 Write.
 
@@ -1124,7 +1132,7 @@ a different activity starting rather than a fresh page in the same one.
 
 ### Tests
 
-`node tools/write-tests/run.mjs` — 203 assertions, no framework and no install.
+`node tools/write-tests/run.mjs` — 211 assertions, no framework and no install.
 It loads `index.html` under a small DOM stub and drives **real pointer events
 through the real handlers**, so it covers the things that actually broke while
 this was being written: a `const` used before its declaration, a second finger

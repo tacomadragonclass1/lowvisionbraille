@@ -12,7 +12,8 @@ const ok = (cond, msg) => { cond ? (pass++, console.log('  ok   ' + msg))
                                  : (fail++, console.log('  FAIL ' + msg)); };
 
 loadApp(HTML, `
-  globalThis.__F = { start, goHome, pianoActive, freeDown, freeUp, freeSetVoice, freeRandomVoice,
+  globalThis.__F = { start, goHome, pianoActive, freeDown, freeUp, freeSlide, freeLift,
+                     get down() { return pnDown; }, freeSetVoice, freeRandomVoice,
                      FREE_VOICES, FREE_RANDOM, FREE_LEVEL, FREE_MAX_HOLD_MS, PIANO_SONGS, pianoRange,
                      get free() { return pnFree; }, get voice() { return pnVoice; },
                      get held() { return pnHeld; }, get keys() { return pnKeys; },
@@ -62,6 +63,28 @@ ok(F.held.size === 0, 'a note off the keyboard is ignored');
 for (let i = 0; i < 40; i++) { F.freeDown(5, 65 + (i % 19)); F.freeUp(5); }
 advance(10000);
 ok(F.pianoActive() && F.free, 'forty taps and ten seconds later it is still open: free play never ends');
+
+console.log('\n  -- dragging --');
+// elementFromPoint stand-in: x is the MIDI note under the finger, 0 = the gap.
+globalThis.document.elementFromPoint = x => x ? { closest: () => keys.get(x) } : null;
+F.down.add('t1'); F.freeSlide('t1', 65, 0);
+ok(F.held.get('t1')?.midi === 65, 'a finger landing on F4 plays F4');
+F.freeSlide('t1', 65, 0);
+ok(F.held.get('t1')?.midi === 65, 'moving within the same key does not re-strike it');
+const crossed = [];
+for (const m of [67, 69, 71, 72]) { F.freeSlide('t1', m, 0); crossed.push(F.held.get('t1')?.midi); }
+ok(crossed.join() === '67,69,71,72' && F.held.size === 1, 'sliding across G A B C plays each key in turn, one note held at a time');
+F.freeSlide('t1', 0, 0);
+ok(!F.held.has('t1') && F.down.has('t1'), 'sliding into the gap lets go of the note but the finger is still down');
+F.freeSlide('t1', 74, 0);
+ok(F.held.get('t1')?.midi === 74, 'and sliding back onto a key plays it');
+F.down.add('t2'); F.freeSlide('t2', 79, 0); F.freeSlide('t2', 77, 0);
+ok(F.held.size === 2 && F.held.get('t1').midi === 74 && F.held.get('t2').midi === 77, 'two fingers drag independently');
+F.freeLift('t1'); F.freeLift('t2');
+ok(F.held.size === 0 && F.down.size === 0, 'lifting both ends both');
+F.freeSlide('t1', 69, 0);
+ok(F.held.size === 0, 'a finger that has lifted plays nothing');
+advance(200);
 
 console.log('\n  -- the sound pills --');
 const seen = new Set();

@@ -3562,7 +3562,14 @@
     const k=ev.target.closest('.pkey');
     if (!k) return;
     ev.preventDefault();
-    if (pnFree) { freeDown(ev.pointerId,Number(k.dataset.midi)); return; }
+    if (pnFree) {
+      // Fingers are handled by the touch listeners below; this is mouse and pen.
+      if (ev.pointerType==='touch') return;
+      try { k.releasePointerCapture(ev.pointerId); } catch {}
+      pnDown.add(ev.pointerId);
+      freeDown(ev.pointerId,Number(k.dataset.midi));
+      return;
+    }
     pianoPress(Number(k.dataset.midi));
   });
 
@@ -3588,6 +3595,10 @@
   // Per-voice level, set from rendered RMS against the piano (see README).
   const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112 };
   let pnFree=false, pnVoice='piano', pnHeld=new Map(), pnEcho=null;
+  // Every finger (or mouse/pen pointer) currently on the glass, playing or
+  // not - a finger dragged into the gap between keys is still down, and
+  // plays again when it slides onto the next key.
+  let pnDown=new Set();
   const pvPiano=document.getElementById('pvPiano');
   const pvRandom=document.getElementById('pvRandom');
 
@@ -3712,8 +3723,53 @@
     // Stay lit while any other finger still holds the same key.
     if (![...pnHeld.values()].some(o=>o.midi===h.midi)) pianoLight(h.midi,120);
   }
+  // A finger that moves onto another key lets go of the old note and strikes
+  // the new one: dragging across the keyboard plays every key it crosses.
+  function freeSlide(id,x,y) {
+    if (!pnFree || !pnDown.has(id)) return;
+    const hit=document.elementFromPoint(x,y);
+    const k=hit && hit.closest ? hit.closest('.pkey') : null;
+    const m=k && pnKeys.has(Number(k.dataset.midi)) ? Number(k.dataset.midi) : null;
+    const h=pnHeld.get(id);
+    if (h && h.midi===m) return;
+    if (h) freeUp(id);
+    if (m!==null) freeDown(id,m);
+  }
+  function freeLift(id) { pnDown.delete(id); freeUp(id); }
+
+  // Mouse and pen: pointer events.
+  document.addEventListener('pointermove',ev=>{
+    if (pnFree && ev.pointerType!=='touch') freeSlide(ev.pointerId,ev.clientX,ev.clientY);
+  });
   for (const t of ['pointerup','pointercancel'])
-    document.addEventListener(t,ev=>{ if (pnFree) freeUp(ev.pointerId); });
+    document.addEventListener(t,ev=>{ if (pnFree && ev.pointerType!=='touch') freeLift(ev.pointerId); });
+
+  // Fingers: touch events, one entry per finger. Every tablet browser reports
+  // each finger here independently, chords and drags alike, which is the
+  // whole of what Free Piano needs from the glass. 't'+identifier keeps a
+  // finger's id from ever colliding with a pointerId.
+  pianoEl.addEventListener('touchstart',ev=>{
+    if (!pnFree) return;
+    // The sound pills live inside #piano: leave their touches alone, or
+    // preventDefault here would swallow the tap's click.
+    if (ev.target.closest && ev.target.closest('#pianoVoices')) return;
+    ev.preventDefault();
+    for (const t of ev.changedTouches) {
+      const id='t'+t.identifier;
+      pnDown.add(id);
+      freeSlide(id,t.clientX,t.clientY);
+    }
+  },{passive:false});
+  pianoEl.addEventListener('touchmove',ev=>{
+    if (!pnFree) return;
+    ev.preventDefault();
+    for (const t of ev.changedTouches) freeSlide('t'+t.identifier,t.clientX,t.clientY);
+  },{passive:false});
+  for (const type of ['touchend','touchcancel'])
+    pianoEl.addEventListener(type,ev=>{
+      if (!pnFree) return;
+      for (const t of ev.changedTouches) freeLift('t'+t.identifier);
+    });
 
   function freeSetVoice(v,preview) {
     pnVoice=v;
@@ -3752,7 +3808,7 @@
     if (!pnOn) return;
     pnOn=false; pnTurn=false; pnFree=false;
     for (const h of pnHeld.values()) clearTimeout(h.timer);
-    pnHeld=new Map();
+    pnHeld=new Map(); pnDown=new Set();
     for (const id of pnTimers) clearTimeout(id);
     pnTimers=[];
     const ac=audioCtx;
