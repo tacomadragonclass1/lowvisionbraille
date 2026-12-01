@@ -9,7 +9,7 @@ and `img/` folders next to it — **copy all three or nothing works.**
 
 Designed for a tablet in landscape, full screen, held in two hands.
 
-## The seven activities
+## The eight activities
 
 After the *Tap to start* splash, an adult picks one. There is deliberately **no
 mode button on the activity screen** — a student would hit it, and would hit it
@@ -24,8 +24,9 @@ in the middle of a word.
 | **Rhythm** `●■` | — | — | plays a beat; the student plays it back |
 | **Write** | free, anywhere | — | the brush, under the stroke |
 | **Print Letter Tracing** | 3 chosen letters | — | nothing but the brush |
+| **Free Piano** | — | — | whatever the student plays |
 
-There is an eighth screen, **Assessment**, which is deliberately *not* on this
+There is a ninth screen, **Assessment**, which is deliberately *not* on this
 menu — it is an adult's control in the corner. See *Assessment*.
 
 Every letter sample on a menu card is **drawn from `PATHS`, not set in a font**
@@ -769,6 +770,38 @@ synthesized (a few slightly stretched sine partials through a closing
 lowpass); there is no sample to ship. Tested in
 `tools/write-tests/test_piano.mjs` on a fake clock.
 
+### Free Piano
+
+Added 2026-12-01, its own menu card (`?mode=piano` bookmarks it). **The same
+keyboard as the piano break** — F4–B5, built by the same `buildPiano()` from
+the same song range, the same engraved names, the same piano voice — with
+nothing to follow: no demonstration, no guide dot, no count, and no end. Every
+finger plays, chords included; a held key stays lit yellow until it is lifted.
+It owns the screen until the adult takes it back with the ⌂, like Rhythm and
+Write.
+
+Two pills sit under the keys. They are **for the student**: single tap,
+bright, the playing one filled yellow.
+
+- **Piano** — the break's own voice, unchanged.
+- **Random** — swaps to one of **bass, cello, flute, electro**, always a
+  different one from the voice already playing, and names it on the pill
+  (`Random · Cello`). Each press plays one short D5 in the new sound so the
+  change is heard, not just seen. Every visit starts back on Piano.
+
+All four are synthesized (`synthVoice()`), no samples. The keys do not move;
+the *sound* does: **bass plays two octaves down, cello one** (a bass voiced at
+F4 is not a bass). The piano rings and decays on its own; the other four
+sustain while the finger is down and release on lift, with a 6 s cap
+(`FREE_MAX_HOLD_MS`) so a resting palm cannot drone. Electro feeds a feedback
+echo on the piano bus.
+
+`FREE_LEVEL` sets each voice's loudness. The values were set by **rendering
+each voice offline and matching its loudness (RMS, roughly K-weighted, first
+second) to the piano's** at F4, B4 and B5 — all within about 2 dB. That is
+measured, not listened to: if one stands out on the tablet, that dial is the
+fix. Tested in `tools/write-tests/test_freepiano.mjs`.
+
 ## The rhythm section
 
 **Simon says, with a drum kit — under development.** The band plays one
@@ -1091,7 +1124,7 @@ a different activity starting rather than a fresh page in the same one.
 
 ### Tests
 
-`node tools/write-tests/run.mjs` — 139 assertions, no framework and no install.
+`node tools/write-tests/run.mjs` — 203 assertions, no framework and no install.
 It loads `index.html` under a small DOM stub and drives **real pointer events
 through the real handlers**, so it covers the things that actually broke while
 this was being written: a `const` used before its declaration, a second finger

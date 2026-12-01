@@ -1,0 +1,99 @@
+// Free Piano: the print round's keyboard with nothing to follow. No demo, no
+// guide dot, no count, no end - and two sound pills, PIANO and RANDOM, where
+// every RANDOM press lands on a different voice than the one playing.
+import { loadApp } from './dom.mjs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HTML = path.join(HERE, '..', '..', 'index.html');
+let pass = 0, fail = 0;
+const ok = (cond, msg) => { cond ? (pass++, console.log('  ok   ' + msg))
+                                 : (fail++, console.log('  FAIL ' + msg)); };
+
+loadApp(HTML, `
+  globalThis.__F = { start, goHome, pianoActive, freeDown, freeUp, freeSetVoice, freeRandomVoice,
+                     FREE_VOICES, FREE_RANDOM, FREE_LEVEL, FREE_MAX_HOLD_MS, PIANO_SONGS, pianoRange,
+                     get free() { return pnFree; }, get voice() { return pnVoice; },
+                     get held() { return pnHeld; }, get keys() { return pnKeys; },
+                     get turn() { return pnTurn; }, get mode() { return mode; },
+                     el: pianoEl, pvPiano, pvRandom };
+`);
+const F = globalThis.__F;
+
+let now = 0, nextId = 1; const q = new Map();
+globalThis.setTimeout = (fn, ms = 0) => { const id = nextId++; q.set(id, { fn, at: now + ms }); return id; };
+globalThis.clearTimeout = id => { q.delete(id); };
+function advance(ms) {
+  const end = now + ms;
+  for (;;) {
+    let best = null;
+    for (const [id, t] of q) if (t.at <= end && (!best || t.at < best[1].at)) best = [id, t];
+    if (!best) break;
+    q.delete(best[0]); now = best[1].at; best[1].fn();
+  }
+  now = end;
+}
+
+console.log('\n  -- the screen --');
+F.start('freepiano', null);
+ok(F.mode === 'freepiano' && F.pianoActive() && F.free, 'the Free Piano card opens the piano in free mode');
+ok(F.el.classList.contains('on') && F.el.classList.contains('free') && !F.el.classList.contains('ghost'),
+   'keys up at once: no ghosted demonstration');
+const [lo, hi] = F.pianoRange(F.PIANO_SONGS[0]);
+const keys = F.keys;
+ok(keys.size === hi - lo + 1 && keys.has(65) && keys.has(83), `the same keyboard as the print round: F4..B5, ${keys.size} keys`);
+ok(F.voice === 'piano' && F.pvPiano.classList.contains('on') && !F.pvRandom.classList.contains('on'),
+   'it starts on the piano voice, PIANO pill lit');
+ok(!F.turn, 'there is no student turn to count');
+
+console.log('\n  -- playing --');
+F.freeDown(1, 69);
+ok(keys.get(69).classList.contains('lit'), 'a held key is lit');
+F.freeDown(2, 73); F.freeDown(3, 76);
+ok(F.held.size === 3, 'three fingers, three notes (chords play)');
+F.freeUp(1); advance(200);
+ok(!keys.get(69).classList.contains('lit') && keys.get(73).classList.contains('lit'),
+   'lifting one finger unlights only its key');
+F.freeUp(2); F.freeUp(3); advance(200);
+ok(F.held.size === 0, 'all released');
+F.freeDown(4, 60);
+ok(F.held.size === 0, 'a note off the keyboard is ignored');
+for (let i = 0; i < 40; i++) { F.freeDown(5, 65 + (i % 19)); F.freeUp(5); }
+advance(10000);
+ok(F.pianoActive() && F.free, 'forty taps and ten seconds later it is still open: free play never ends');
+
+console.log('\n  -- the sound pills --');
+const seen = new Set();
+let repeats = 0, prev = F.voice;
+for (let i = 0; i < 200; i++) {
+  F.freeSetVoice(F.freeRandomVoice(), true);
+  if (F.voice === prev) repeats++;
+  prev = F.voice; seen.add(F.voice);
+}
+ok(repeats === 0, 'RANDOM never lands on the voice already playing (200 presses)');
+ok([...seen].sort().join() === 'bass,cello,electro,flute', `and reaches all four: ${[...seen].sort().join(', ')}`);
+ok(F.pvRandom.classList.contains('on') && !F.pvPiano.classList.contains('on'), 'the RANDOM pill lights while a random voice plays');
+ok(F.pvRandom.textContent === 'Random · ' + F.FREE_VOICES[F.voice].name, `and names it ("${F.pvRandom.textContent}")`);
+ok(F.FREE_VOICES.bass.shift === -24 && F.FREE_VOICES.cello.shift === -12, 'bass sounds two octaves down, cello one');
+ok(F.FREE_RANDOM.every(v => F.FREE_LEVEL[v] > 0), 'every random voice has a level');
+F.freeSetVoice('piano', true);
+ok(F.voice === 'piano' && F.pvRandom.textContent === 'Random' && F.pvPiano.classList.contains('on'),
+   'PIANO puts the standard sound back');
+
+console.log('\n  -- holding and leaving --');
+F.freeSetVoice('cello', false);
+F.freeDown(7, 70);
+advance(F.FREE_MAX_HOLD_MS + 10);
+ok(F.held.size === 0, `a note held past ${F.FREE_MAX_HOLD_MS / 1000} s releases itself`);
+F.freeDown(8, 70);
+F.goHome();
+ok(!F.pianoActive() && !F.free && F.held.size === 0 && !F.el.classList.contains('on') && !F.el.classList.contains('free'),
+   'the home button closes it and drops every held note');
+F.start('freepiano', null);
+ok(F.voice === 'piano', 'coming back starts on the piano again');
+F.goHome();
+advance(60000);
+ok(q.size === 0, 'and nothing is left scheduled');
+
+export default { pass, fail };

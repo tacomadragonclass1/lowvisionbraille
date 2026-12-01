@@ -510,6 +510,28 @@
                       width:38%; aspect-ratio:1; transform:translateX(-50%);
                       border-radius:50%; background:#0a84ff; }
   .pkey.black.next::after { width:50%; bottom:9%; }
+  /* Free Piano: the same keyboard with nothing to follow - no demo, no dot,
+     no end - and two pills under it for the sound. The keys are lifted to
+     leave the pills their own strip, so a palm on a pill cannot land on a key.
+     The pills are for the student, so they are single tap and bright; the
+     one that is playing is filled yellow, the same yellow a key lights. */
+  /* Top padding clears the ⌂ and assess buttons in the top-left corner. */
+  #piano.free { box-sizing:border-box; padding-top:64px;
+                padding-bottom:calc(88px + env(safe-area-inset-bottom)); }
+  #piano.free #pianoKeys { height:min(74vh, calc(100vh - 164px), 600px); }
+  #pianoVoices { display:none; position:absolute; z-index:3; left:50%; transform:translateX(-50%);
+                 bottom:max(16px,env(safe-area-inset-bottom)); gap:clamp(10px,2vw,18px); }
+  #piano.free #pianoVoices { display:flex; }
+  .pvoice { min-height:56px; min-width:clamp(120px,16vw,190px); padding:10px 26px;
+            border:3px solid #7a7a7a; border-radius:999px; background:#161616; color:#f2f2f2;
+            font:700 clamp(18px,2.8vh,24px)/1 Arial,Helvetica,sans-serif; white-space:nowrap;
+            touch-action:none; transition:background .12s linear, border-color .12s linear; }
+  .pvoice.on { background:#ffd60a; border-color:#ffd60a; color:#000; }
+  /* The Full screen button owns the bottom-left corner on every page. */
+  @media (max-width:640px) {
+    #pianoVoices { left:auto; transform:none; right:max(10px,env(safe-area-inset-right)); }
+    .pvoice { min-width:0; padding:10px 18px; }
+  }
   /* The beat band. A visual pulse that runs for the WHOLE break - through the
      demo, the student's turn, the rests and the talking - so the underlying
      pulse is visible as well as audible even at the moments when nothing else
@@ -719,6 +741,9 @@
   @media (orientation:portrait) and (max-width:520px) {
     #chooserModes .card { padding:10px 8px; gap:6px; }
     #chooserModes { gap:10px; }
+    /* Eight cards (Free Piano) ran the last row under the Full screen button. */
+    #chooserModes .card b { font-size:clamp(26px,5vh,48px); }
+    #chooserModes .card b svg { height:clamp(22px,4.4vh,40px); }
   }
   #printGo:not([disabled]) { border-color:#30d158; color:#30d158; }
   #printGo[disabled] { opacity:.35; }
@@ -1080,7 +1105,13 @@
   </div>
   <!-- The piano brain break. Keys are built from the song's range by
        buildPiano(); nothing here is fixed in the markup. -->
-  <div id="piano" aria-hidden="true"><div id="pianoKeys"></div></div>
+  <div id="piano" aria-hidden="true"><div id="pianoKeys"></div>
+    <!-- Free Piano only (hidden unless #piano.free): the sound pills. -->
+    <div id="pianoVoices">
+      <button class="pvoice on" type="button" id="pvPiano">Piano</button>
+      <button class="pvoice" type="button" id="pvRandom">Random</button>
+    </div>
+  </div>
   <!-- The assessment section. Not an activity: nothing is taught here, nothing
        advances by itself, and the student cannot move through it - every step
        is the assessor's. The contrast is FLIPPED (white ground, dark dots)
@@ -1192,6 +1223,7 @@
         <button class="card" type="button" data-mode="rhythm"><b class="sym">●■</b><span>Rhythm</span><em>under construction</em></button>
         <button class="card" type="button" data-mode="write"><b class="sym" id="writeCardSample"></b><span>Write</span></button>
         <button class="card" type="button" data-mode="print"><b class="sym" id="printCardSample"></b><span>Print Letter Tracing</span></button>
+        <button class="card" type="button" data-mode="freepiano"><b class="sym" id="freePianoCardSample"></b><span>Free Piano</span></button>
       </div>
       <!-- Which three letters to trace. Tapping a letter fills the next empty
            slot; tapping a filled slot empties it. A letter may be picked more
@@ -3530,12 +3562,197 @@
     const k=ev.target.closest('.pkey');
     if (!k) return;
     ev.preventDefault();
+    if (pnFree) { freeDown(ev.pointerId,Number(k.dataset.midi)); return; }
     pianoPress(Number(k.dataset.midi));
   });
 
+  // ============================================================ free piano ===
+  // The print round's keyboard (same range, same keys, same piano voice) with
+  // nothing to follow: no demonstration, no guide dot, no count and no end.
+  // Every finger plays, chords included. The ⌂ is the only way out.
+  //
+  // Two pills under the keys. PIANO is the break's own voice. RANDOM swaps to
+  // one of the other sounds - every press a different one than is playing -
+  // and plays one short note in it so the change is heard, not just seen.
+  // `shift` moves the sound, not the keys: a bass voiced at F4 is not a bass,
+  // so it sounds two octaves down, and the cello one.
+  const FREE_VOICES = {
+    piano:   { name:'Piano',   shift:0   },
+    bass:    { name:'Bass',    shift:-24 },
+    cello:   { name:'Cello',   shift:-12 },
+    flute:   { name:'Flute',   shift:0   },
+    electro: { name:'Electro', shift:0   },
+  };
+  const FREE_RANDOM = ['bass','cello','flute','electro'];
+  const FREE_MAX_HOLD_MS = 6000;   // a resting palm must not drone forever
+  // Per-voice level, set from rendered RMS against the piano (see README).
+  const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112 };
+  let pnFree=false, pnVoice='piano', pnHeld=new Map(), pnEcho=null;
+  const pvPiano=document.getElementById('pvPiano');
+  const pvRandom=document.getElementById('pvRandom');
+
+  // The electro voice's echo: one feedback delay on the piano bus, built once.
+  function pianoEcho(ac,bus) {
+    if (pnEcho && pnEcho.context===ac) return pnEcho;
+    const input=ac.createGain(), d=ac.createDelay(1), fb=ac.createGain(), wet=ac.createGain();
+    d.delayTime.value=.27; fb.gain.value=.38; wet.gain.value=.32;
+    input.connect(d); d.connect(fb); fb.connect(d); d.connect(wet); wet.connect(bus);
+    pnEcho=input; return input;
+  }
+
+  // One held note in one of the non-piano voices. Returns its release.
+  // Envelope and release are separate gains so a release can start from
+  // wherever the envelope is, with nothing that Firefox lacks.
+  function synthVoice(ac,dest,voice,midi,echo) {
+    const f=midiFreq(midi+FREE_VOICES[voice].shift), t0=ac.currentTime, vol=FREE_LEVEL[voice];
+    const env=ac.createGain(), rel=ac.createGain(), nodes=[];
+    env.connect(rel); rel.connect(dest);
+    const osc=(type,freq,amp,to)=>{
+      const o=ac.createOscillator(), g=ac.createGain();
+      o.type=type; o.frequency.value=freq; g.gain.value=amp;
+      o.connect(g); g.connect(to); o.start(t0); nodes.push(o); return o;
+    };
+    const vibrato=(os,rate,depth,delay)=>{
+      const l=ac.createOscillator(), lg=ac.createGain();
+      l.frequency.value=rate; lg.gain.setValueAtTime(0,t0);
+      lg.gain.linearRampToValueAtTime(0,t0+delay);
+      lg.gain.linearRampToValueAtTime(depth,t0+delay+.4);
+      l.connect(lg); for (const o of os) lg.connect(o.frequency);
+      l.start(t0); nodes.push(l);
+    };
+    let tau=.08;
+    env.gain.setValueAtTime(0,t0);
+    if (voice==='bass') {
+      // A plucked electric bass: a round sine body and a little sawtooth
+      // bite through a lowpass that closes right after the pluck.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=2;
+      lp.frequency.setValueAtTime(f*7,t0); lp.frequency.exponentialRampToValueAtTime(f*2.4,t0+.35);
+      lp.connect(env);
+      osc('sine',f,1,lp); osc('sawtooth',f,.4,lp); osc('sine',f*2,.18,lp);
+      env.gain.linearRampToValueAtTime(vol,t0+.008);
+      env.gain.exponentialRampToValueAtTime(vol*.45,t0+.3);
+      env.gain.exponentialRampToValueAtTime(vol*.08,t0+3);
+      tau=.06;
+    } else if (voice==='cello') {
+      // Bowed: two slightly detuned saws, a slow swell, a warm lowpass with
+      // a body resonance, and vibrato that arrives once the note settles.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=.8;
+      lp.frequency.value=Math.min(3200,f*6);
+      const body=ac.createBiquadFilter(); body.type='peaking';
+      body.frequency.value=260; body.Q.value=1.2; body.gain.value=6;
+      lp.connect(body); body.connect(env);
+      const a=osc('sawtooth',f,1,lp), b=osc('sawtooth',f*1.003,.8,lp);
+      vibrato([a,b],5.3,f*.006,.25);
+      env.gain.linearRampToValueAtTime(vol,t0+.14);
+      env.gain.linearRampToValueAtTime(vol*.85,t0+.5);
+      tau=.12;
+    } else if (voice==='flute') {
+      // Nearly a pure tone, a breath of noise on the attack, gentle vibrato.
+      const a=osc('sine',f,1,env), b=osc('sine',f*2,.16,env); osc('sine',f*3,.05,env);
+      vibrato([a,b],5,f*.004,.3);
+      const n=ac.createBufferSource(), len=Math.floor(ac.sampleRate*.5);
+      const buf=ac.createBuffer(1,len,ac.sampleRate), d=buf.getChannelData(0);
+      for (let i=0;i<len;i++) d[i]=Math.random()*2-1;
+      n.buffer=buf; n.loop=true;
+      const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=f*2; bp.Q.value=1.4;
+      const ng=ac.createGain(); ng.gain.setValueAtTime(.5,t0);
+      ng.gain.exponentialRampToValueAtTime(.08,t0+.25);
+      n.connect(bp); bp.connect(ng); ng.connect(env); n.start(t0); nodes.push(n);
+      env.gain.linearRampToValueAtTime(vol,t0+.07);
+      tau=.06;
+    } else {
+      // Electro: a detuned saw pair over a square an octave down, through a
+      // resonant filter that sweeps down from bright, into the echo.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=9;
+      lp.frequency.setValueAtTime(Math.min(9000,f*14),t0);
+      lp.frequency.exponentialRampToValueAtTime(f*2.2,t0+.35);
+      lp.connect(env);
+      osc('sawtooth',f,1,lp); osc('sawtooth',f*1.007,1,lp); osc('square',f/2,.5,lp);
+      env.gain.linearRampToValueAtTime(vol,t0+.004);
+      env.gain.exponentialRampToValueAtTime(vol*.6,t0+.2);
+      if (echo) rel.connect(echo);
+      tau=.05;
+    }
+    let released=false;
+    return { nodes, release() {
+      if (released) return; released=true;
+      const t=ac.currentTime;
+      try { rel.gain.setTargetAtTime(0,t,tau); } catch {}
+      for (const o of nodes) { try { o.stop(t+tau*10); } catch {} }
+    } };
+  }
+
+  // Strike one note in the current voice. The piano is the break's own
+  // pianoNote(), unchanged: it rings and decays, so it has no release.
+  function freeNote(midi) {
+    const ac=audio(), bus=pianoBusNode(); if (!ac||!bus) return null;
+    if (pnVoice==='piano') { pianoNote(midi); return null; }
+    const v=synthVoice(ac,bus,pnVoice,midi,pianoEcho(ac,bus));
+    for (const n of v.nodes) {
+      pnNodes.push(n);
+      n.onended=()=>{ const i=pnNodes.indexOf(n); if (i>=0) pnNodes.splice(i,1); };
+    }
+    return v;
+  }
+
+  function freeDown(pid,midi) {
+    if (!pnOn || !pnFree || !pnKeys.has(midi)) return;
+    freeUp(pid);   // a pointer holds one note at a time
+    const k=pnKeys.get(midi);
+    k.classList.add('lit'); clearTimeout(k._unlit);
+    const v=freeNote(midi);
+    const h={ midi, v, timer:0 };
+    h.timer=setTimeout(()=>{ if (pnHeld.get(pid)===h) freeUp(pid); },FREE_MAX_HOLD_MS);
+    pnHeld.set(pid,h);
+  }
+  function freeUp(pid) {
+    const h=pnHeld.get(pid); if (!h) return;
+    pnHeld.delete(pid); clearTimeout(h.timer);
+    if (h.v) h.v.release();
+    // Stay lit while any other finger still holds the same key.
+    if (![...pnHeld.values()].some(o=>o.midi===h.midi)) pianoLight(h.midi,120);
+  }
+  for (const t of ['pointerup','pointercancel'])
+    document.addEventListener(t,ev=>{ if (pnFree) freeUp(ev.pointerId); });
+
+  function freeSetVoice(v,preview) {
+    pnVoice=v;
+    pvPiano.classList.toggle('on',v==='piano');
+    pvRandom.classList.toggle('on',v!=='piano');
+    pvRandom.textContent = v==='piano' ? 'Random' : 'Random \u00b7 '+FREE_VOICES[v].name;
+    if (!preview) return;
+    // One short D5 in the new sound, so the change is heard.
+    const n=freeNote(74);
+    if (n) pnAt(380,()=>n.release());
+  }
+  function freeRandomVoice() {
+    const pool=FREE_RANDOM.filter(v=>v!==pnVoice);
+    return pool[Math.floor(Math.random()*pool.length)];
+  }
+  pvPiano.addEventListener('click',()=>{ if (pnFree) freeSetVoice('piano',true); });
+  pvRandom.addEventListener('click',()=>{ if (pnFree) freeSetVoice(freeRandomVoice(),true); });
+
+  function startFreePiano() {
+    brushOff();
+    pnOnFinish=null; pnOn=true; pnFree=true; pnTurn=false; pnCount=0;
+    pnSong=PIANO_SONGS[0];        // the same keyboard the print round builds
+    buildPiano(pnSong);
+    pianoEl.classList.remove('ghost');
+    pianoEl.classList.add('on','free');
+    pianoEl.setAttribute('aria-hidden','false');
+    freeSetVoice('piano',false);  // every visit starts on the piano
+    const ac=audio(), bus=pianoBusNode();
+    if (ac && bus) {
+      bus.gain.cancelScheduledValues(ac.currentTime);
+      bus.gain.setValueAtTime(PIANO_LEVEL,ac.currentTime);
+    }
+  }
+
   function endPiano() {
     if (!pnOn) return;
-    pnOn=false; pnTurn=false;
+    pnOn=false; pnTurn=false; pnFree=false;
+    for (const h of pnHeld.values()) clearTimeout(h.timer);
+    pnHeld=new Map();
     for (const id of pnTimers) clearTimeout(id);
     pnTimers=[];
     const ac=audioCtx;
@@ -3545,7 +3762,7 @@
     }
     const nodes=pnNodes; pnNodes=[];
     setTimeout(()=>{ for (const n of nodes) { try { n.stop(); } catch {} } },400);
-    pianoEl.classList.remove('on','ghost');
+    pianoEl.classList.remove('on','ghost','free');
     pianoEl.setAttribute('aria-hidden','true');
     pianoKeysEl.textContent=''; pnKeys=new Map();
     const done=pnOnFinish; pnOnFinish=null;
@@ -3927,12 +4144,14 @@
     if (assessActive()) endAssessment();
     if (writeActive()) endWrite();
     if (printActive()) endPrint();
+    if (pianoActive()) { pnOnFinish=null; endPiano(); }
     closePrintPicker();
     mode=picked; cvcVowel=vowel;
     sightConvention = convention==='ueb' ? 'ueb' : 'grapheme';
     sightRound=1;
     document.body.classList.remove('mode-letters','mode-cvc','mode-numbers',
-                                   'mode-sight','mode-rhythm','mode-write','mode-print','round2');
+                                   'mode-sight','mode-rhythm','mode-write','mode-print',
+                                   'mode-freepiano','round2');
     document.body.classList.add('mode-'+mode);
     chooser.classList.remove('on');
     homeBtn.hidden=false;
@@ -3960,6 +4179,13 @@
       boxesEl.textContent=''; sightWordEl.textContent=''; brailleEl.textContent='';
       cells=[]; order=[]; word=null; glyph=null; traceDone=true;
       startPrint(letters);
+      return;
+    }
+    // Free Piano: the print round's keyboard, nothing to follow, no end.
+    if (mode==='freepiano') {
+      boxesEl.textContent=''; sightWordEl.textContent=''; brailleEl.textContent='';
+      cells=[]; order=[]; word=null; glyph=null; traceDone=true;
+      startFreePiano();
       return;
     }
     sightBag=[];   // every session starts on a fresh shuffle
@@ -4723,6 +4949,29 @@
     host.appendChild(svg);
   })();
 
+  // The Free Piano card: seven white keys and the 2-and-3 black groups, with
+  // one key lit yellow. Rects with inline fills - the menu's shared rule only
+  // paints paths.
+  (function freePianoCardArt() {
+    const host=document.getElementById('freePianoCardSample');
+    if (!host) return;
+    const svg=document.createElementNS(SVGNS,'svg');
+    const W=20, H=60, n=7;
+    svg.setAttribute('viewBox',`-2 -2 ${n*W+4} ${H+4}`);
+    const rect=(x,y,w,h,fill)=>{
+      const r=document.createElementNS(SVGNS,'rect');
+      r.setAttribute('x',String(x)); r.setAttribute('y',String(y));
+      r.setAttribute('width',String(w)); r.setAttribute('height',String(h));
+      r.setAttribute('rx','2.5'); r.setAttribute('fill',fill);
+      svg.appendChild(r);
+    };
+    for (let i=0;i<n;i++) rect(i*W+1,0,W-2,H,i===2?'#ffd60a':'#ffffff');
+    // C D E F G A B: black keys after C, D, F, G, A.
+    for (const i of [1,2,4,5,6]) rect(i*W-6,0,12,H*.6,'#000000');
+    host.textContent='';
+    host.appendChild(svg);
+  })();
+
   /* ------------------------------------------------------ assessment ---
      A sitting, not an activity. Nothing is taught here, nothing advances by
      itself, and the student cannot move through it: every step is the
@@ -5085,7 +5334,8 @@
   const wantedVowel=(params.get('vowel')||'').toLowerCase();
   const presetMode=({letters:'letters',words:'cvc',cvc:'cvc',numbers:'numbers',
                      sight:'sight',sightwords:'sight',rhythm:'rhythm',beat:'rhythm',
-                     write:'write',draw:'write',print:'print',trace:'print'})[wanted]
+                     write:'write',draw:'write',print:'print',trace:'print',
+                     piano:'freepiano',freepiano:'freepiano'})[wanted]
                    || (params.get('letter') ? 'letters' : null);
   const wantedBraille=(params.get('braille')||'').toLowerCase();
 
