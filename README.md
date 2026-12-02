@@ -792,21 +792,37 @@ Two pills sit under the keys. They are **for the student**: single tap,
 bright, the playing one filled yellow.
 
 - **Piano** — the break's own voice, unchanged.
-- **Random** — swaps to one of **bass, cello, flute, electro**, always a
-  different one from the voice already playing, and names it on the pill
-  (`Random · Cello`). Each press plays one short D5 in the new sound so the
-  change is heard, not just seen. Every visit starts back on Piano.
+- **Sounds** — steps through eight other sounds **in a fixed order**, one per
+  press, wrapping back to the first: **bass, cello, flute, electro**, then four
+  extreme ones — **laser, robot, monster, alien** — and names the one playing
+  on the pill (`Sounds · Cello`). Each press plays one short D5 in the new
+  sound so the change is heard, not just seen. Coming back from Piano carries
+  on where the cycle left off. Every visit starts back on Piano, and the first
+  Sounds press is always the bass. (It used to be *Random*; it cycles so the
+  student can find a favourite again.)
+  On a phone-width screen the pill shows only the name (`Monster`), so the
+  pills stay clear of the Full screen button.
 
-All four are synthesized (`synthVoice()`), no samples. The keys do not move;
-the *sound* does: **bass plays two octaves down, cello one** (a bass voiced at
-F4 is not a bass). The piano rings and decays on its own; the other four
-sustain while the finger is down and release on lift, with a 6 s cap
-(`FREE_MAX_HOLD_MS`) so a resting palm cannot drone. Electro feeds a feedback
-echo on the piano bus.
+All eight are synthesized (`synthVoice()`), no samples. The keys do not move;
+the *sound* does: **bass and monster play two octaves down, cello one, alien
+one up** (a bass voiced at F4 is not a bass). The piano rings and decays on its
+own; the others sustain while the finger is down and release on lift, with a
+6 s cap (`FREE_MAX_HOLD_MS`) so a resting palm cannot drone. Electro, laser and
+alien feed a feedback echo on the piano bus.
+
+The extreme four, all still landing on the key's own pitch:
+
+| sound | what it is |
+|---|---|
+| laser | a square diving from three octaves up onto the note, re-firing every 180 ms while held (pew pew pew) |
+| robot | a square ring-modulated by a 32 Hz sine, crushed to an eight-step staircase, chopped at 12 Hz |
+| monster | two saws and a sub, two octaves down, through a hard `tanh` drive and a resonant lowpass wobbling at 3 Hz |
+| alien | sine + triangle an octave up, swooping in from an octave below, then warbling a whole tone either side at 7 Hz |
 
 `FREE_LEVEL` sets each voice's loudness. The values were set by **rendering
 each voice offline and matching its loudness (RMS, roughly K-weighted, first
-second) to the piano's** at F4, B4 and B5 — all within about 2 dB. That is
+second) to the piano's** at F4, B4 and B5 — the first four within about 2 dB,
+the extreme four within about 1 dB. That is
 measured, not listened to: if one stands out on the tablet, that dial is the
 fix. Tested in `tools/write-tests/test_freepiano.mjs`.
 

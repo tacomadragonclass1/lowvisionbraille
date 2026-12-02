@@ -531,6 +531,7 @@
   @media (max-width:640px) {
     #pianoVoices { left:auto; transform:none; right:max(10px,env(safe-area-inset-right)); }
     .pvoice { min-width:0; padding:10px 18px; }
+    .pvpre { display:none; }
   }
   /* The beat band. A visual pulse that runs for the WHOLE break - through the
      demo, the student's turn, the rests and the talking - so the underlying
@@ -1109,7 +1110,7 @@
     <!-- Free Piano only (hidden unless #piano.free): the sound pills. -->
     <div id="pianoVoices">
       <button class="pvoice on" type="button" id="pvPiano">Piano</button>
-      <button class="pvoice" type="button" id="pvRandom">Random</button>
+      <button class="pvoice" type="button" id="pvCycle">Sounds</button>
     </div>
   </div>
   <!-- The assessment section. Not an activity: nothing is taught here, nothing
@@ -3578,29 +3579,36 @@
   // nothing to follow: no demonstration, no guide dot, no count and no end.
   // Every finger plays, chords included. The ⌂ is the only way out.
   //
-  // Two pills under the keys. PIANO is the break's own voice. RANDOM swaps to
-  // one of the other sounds - every press a different one than is playing -
-  // and plays one short note in it so the change is heard, not just seen.
+  // Two pills under the keys. PIANO is the break's own voice. SOUNDS steps
+  // through the other eight in a fixed order (FREE_CYCLE) - four ordinary
+  // instruments, then four extreme ones - wrapping round to the first, and
+  // plays one short note in each so the change is heard, not just seen.
   // `shift` moves the sound, not the keys: a bass voiced at F4 is not a bass,
-  // so it sounds two octaves down, and the cello one.
+  // so it sounds two octaves down, the cello and the monster likewise, and
+  // the alien an octave up.
   const FREE_VOICES = {
     piano:   { name:'Piano',   shift:0   },
     bass:    { name:'Bass',    shift:-24 },
     cello:   { name:'Cello',   shift:-12 },
     flute:   { name:'Flute',   shift:0   },
     electro: { name:'Electro', shift:0   },
+    laser:   { name:'Laser',   shift:0   },
+    robot:   { name:'Robot',   shift:0   },
+    monster: { name:'Monster', shift:-24 },
+    alien:   { name:'Alien',   shift:12  },
   };
-  const FREE_RANDOM = ['bass','cello','flute','electro'];
+  const FREE_CYCLE = ['bass','cello','flute','electro','laser','robot','monster','alien'];
   const FREE_MAX_HOLD_MS = 6000;   // a resting palm must not drone forever
   // Per-voice level, set from rendered RMS against the piano (see README).
-  const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112 };
-  let pnFree=false, pnVoice='piano', pnHeld=new Map(), pnEcho=null;
+  const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112,
+                       laser:.14, robot:.155, monster:.089, alien:.12 };
+  let pnFree=false, pnVoice='piano', pnCycle=-1, pnHeld=new Map(), pnEcho=null;
   // Every finger (or mouse/pen pointer) currently on the glass, playing or
   // not - a finger dragged into the gap between keys is still down, and
   // plays again when it slides onto the next key.
   let pnDown=new Set();
   const pvPiano=document.getElementById('pvPiano');
-  const pvRandom=document.getElementById('pvRandom');
+  const pvCycle=document.getElementById('pvCycle');
 
   // The electro voice's echo: one feedback delay on the piano bus, built once.
   function pianoEcho(ac,bus) {
@@ -3671,6 +3679,74 @@
       n.connect(bp); bp.connect(ng); ng.connect(env); n.start(t0); nodes.push(n);
       env.gain.linearRampToValueAtTime(vol,t0+.07);
       tau=.06;
+    } else if (voice==='laser') {
+      // A sci-fi blaster: a square that dives from three octaves up onto the
+      // note, re-firing every 180 ms for as long as the finger stays down -
+      // pew pew pew - each shot landing on the key's own pitch.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=4;
+      lp.frequency.value=Math.min(12000,f*12); lp.connect(env);
+      const a=osc('square',f,1,lp), b=osc('sawtooth',f*1.01,.5,lp), P=.18;
+      for (let i=0;i*P<FREE_MAX_HOLD_MS/1000+.2;i++) {
+        const t=t0+i*P;
+        for (const o of [a,b]) {
+          o.frequency.setValueAtTime(o===a?f*8:f*8.08,t);
+          o.frequency.exponentialRampToValueAtTime(o===a?f:f*1.01,t+.11);
+        }
+        env.gain.setValueAtTime(vol,t+.002);
+        env.gain.exponentialRampToValueAtTime(vol*.15,t+P-.01);
+      }
+      if (echo) rel.connect(echo);
+      tau=.03;
+    } else if (voice==='robot') {
+      // Ring-modulated and bit-crushed: a square multiplied by a 32 Hz sine
+      // (the old-film robot voice) through an eight-step staircase, with a
+      // 12 Hz chop on top so it buzzes like machinery.
+      const crush=ac.createWaveShaper(), c=new Float32Array(1024);
+      for (let i=0;i<1024;i++) c[i]=Math.round((i/511.5-1)*4)/4;
+      crush.curve=c;
+      const ring=ac.createGain(); ring.gain.value=0;
+      const rm=ac.createOscillator(); rm.frequency.value=32; rm.connect(ring.gain); rm.start(t0); nodes.push(rm);
+      const chop=ac.createGain(); chop.gain.value=.75;
+      const cl=ac.createOscillator(), cg=ac.createGain(); cl.type='square'; cl.frequency.value=12;
+      cg.gain.value=.25; cl.connect(cg); cg.connect(chop.gain); cl.start(t0); nodes.push(cl);
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=Math.min(6000,f*10);
+      ring.connect(crush); crush.connect(chop); chop.connect(lp); lp.connect(env);
+      osc('square',f,.9,ring); osc('sine',f,.5,ring);
+      env.gain.linearRampToValueAtTime(vol,t0+.01);
+      tau=.04;
+    } else if (voice==='monster') {
+      // A growl two octaves down: two saws and a sub, driven hard through a
+      // tanh distortion, then a resonant lowpass that wobbles open and shut
+      // three times a second.
+      const drive=ac.createWaveShaper(), c=new Float32Array(1024);
+      for (let i=0;i<1024;i++) c[i]=Math.tanh((i/511.5-1)*9);
+      drive.curve=c; drive.oversample='2x';
+      const pre=ac.createGain(); pre.gain.value=.5;
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=7; lp.frequency.value=700;
+      const w=ac.createOscillator(), wg=ac.createGain(); w.frequency.value=3; wg.gain.value=520;
+      w.connect(wg); wg.connect(lp.frequency); w.start(t0); nodes.push(w);
+      pre.connect(drive); drive.connect(lp); lp.connect(env);
+      osc('sawtooth',f,1,pre); osc('sawtooth',f*1.012,1,pre); osc('sine',f/2,.8,pre);
+      env.gain.linearRampToValueAtTime(vol,t0+.05);
+      tau=.1;
+    } else if (voice==='alien') {
+      // A flying saucer an octave up: it swoops up onto the note from an
+      // octave below, then warbles a whole tone either side seven times a
+      // second, into the echo.
+      const a=osc('sine',f,1,env), b=osc('triangle',f*2.005,.25,env);
+      for (const o of [a,b]) {
+        const k=o===a?1:2.005;
+        o.frequency.setValueAtTime(f*k*.5,t0);
+        o.frequency.exponentialRampToValueAtTime(f*k,t0+.22);
+      }
+      const l=ac.createOscillator(), lg=ac.createGain(), lg2=ac.createGain();
+      l.frequency.value=7; lg.gain.setValueAtTime(0,t0);
+      lg.gain.linearRampToValueAtTime(f*.12,t0+.3); lg2.gain.value=2.005;
+      l.connect(lg); lg.connect(a.frequency); lg.connect(lg2); lg2.connect(b.frequency);
+      l.start(t0); nodes.push(l);
+      env.gain.linearRampToValueAtTime(vol,t0+.08);
+      if (echo) rel.connect(echo);
+      tau=.08;
     } else {
       // Electro: a detuned saw pair over a square an octave down, through a
       // resonant filter that sweeps down from bright, into the echo.
@@ -3774,19 +3850,23 @@
   function freeSetVoice(v,preview) {
     pnVoice=v;
     pvPiano.classList.toggle('on',v==='piano');
-    pvRandom.classList.toggle('on',v!=='piano');
-    pvRandom.textContent = v==='piano' ? 'Random' : 'Random \u00b7 '+FREE_VOICES[v].name;
+    pvCycle.classList.toggle('on',v!=='piano');
+    // On a phone the prefix drops (CSS) so the pills stay clear of Full screen.
+    if (v==='piano') pvCycle.textContent='Sounds';
+    else pvCycle.innerHTML='<span class="pvpre">Sounds \u00b7 </span>'+FREE_VOICES[v].name;
     if (!preview) return;
     // One short D5 in the new sound, so the change is heard.
     const n=freeNote(74);
     if (n) pnAt(380,()=>n.release());
   }
-  function freeRandomVoice() {
-    const pool=FREE_RANDOM.filter(v=>v!==pnVoice);
-    return pool[Math.floor(Math.random()*pool.length)];
+  // The next sound in FREE_CYCLE. Coming back from the piano carries on
+  // where the cycle left off rather than starting over.
+  function freeNextVoice() {
+    pnCycle=(pnCycle+1)%FREE_CYCLE.length;
+    return FREE_CYCLE[pnCycle];
   }
   pvPiano.addEventListener('click',()=>{ if (pnFree) freeSetVoice('piano',true); });
-  pvRandom.addEventListener('click',()=>{ if (pnFree) freeSetVoice(freeRandomVoice(),true); });
+  pvCycle.addEventListener('click',()=>{ if (pnFree) freeSetVoice(freeNextVoice(),true); });
 
   function startFreePiano() {
     brushOff();
@@ -3796,6 +3876,7 @@
     pianoEl.classList.remove('ghost');
     pianoEl.classList.add('on','free');
     pianoEl.setAttribute('aria-hidden','false');
+    pnCycle=-1;                    // and the first SOUNDS press is the bass
     freeSetVoice('piano',false);  // every visit starts on the piano
     const ac=audio(), bus=pianoBusNode();
     if (ac && bus) {

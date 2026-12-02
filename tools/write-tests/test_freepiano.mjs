@@ -1,6 +1,6 @@
 // Free Piano: the print round's keyboard with nothing to follow. No demo, no
-// guide dot, no count, no end - and two sound pills, PIANO and RANDOM, where
-// every RANDOM press lands on a different voice than the one playing.
+// guide dot, no count, no end - and two sound pills, PIANO and SOUNDS, where
+// every SOUNDS press steps to the next voice in a fixed cycle.
 import { loadApp } from './dom.mjs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -13,12 +13,12 @@ const ok = (cond, msg) => { cond ? (pass++, console.log('  ok   ' + msg))
 
 loadApp(HTML, `
   globalThis.__F = { start, goHome, pianoActive, freeDown, freeUp, freeSlide, freeLift,
-                     get down() { return pnDown; }, freeSetVoice, freeRandomVoice,
-                     FREE_VOICES, FREE_RANDOM, FREE_LEVEL, FREE_MAX_HOLD_MS, PIANO_SONGS, pianoRange,
+                     get down() { return pnDown; }, freeSetVoice, freeNextVoice,
+                     FREE_VOICES, FREE_CYCLE, FREE_LEVEL, FREE_MAX_HOLD_MS, PIANO_SONGS, pianoRange,
                      get free() { return pnFree; }, get voice() { return pnVoice; },
                      get held() { return pnHeld; }, get keys() { return pnKeys; },
                      get turn() { return pnTurn; }, get mode() { return mode; },
-                     el: pianoEl, pvPiano, pvRandom };
+                     el: pianoEl, pvPiano, pvCycle };
 `);
 const F = globalThis.__F;
 
@@ -44,7 +44,7 @@ ok(F.el.classList.contains('on') && F.el.classList.contains('free') && !F.el.cla
 const [lo, hi] = F.pianoRange(F.PIANO_SONGS[0]);
 const keys = F.keys;
 ok(keys.size === hi - lo + 1 && keys.has(65) && keys.has(83), `the same keyboard as the print round: F4..B5, ${keys.size} keys`);
-ok(F.voice === 'piano' && F.pvPiano.classList.contains('on') && !F.pvRandom.classList.contains('on'),
+ok(F.voice === 'piano' && F.pvPiano.classList.contains('on') && !F.pvCycle.classList.contains('on'),
    'it starts on the piano voice, PIANO pill lit');
 ok(!F.turn, 'there is no student turn to count');
 
@@ -87,22 +87,28 @@ ok(F.held.size === 0, 'a finger that has lifted plays nothing');
 advance(200);
 
 console.log('\n  -- the sound pills --');
-const seen = new Set();
-let repeats = 0, prev = F.voice;
-for (let i = 0; i < 200; i++) {
-  F.freeSetVoice(F.freeRandomVoice(), true);
-  if (F.voice === prev) repeats++;
-  prev = F.voice; seen.add(F.voice);
-}
-ok(repeats === 0, 'RANDOM never lands on the voice already playing (200 presses)');
-ok([...seen].sort().join() === 'bass,cello,electro,flute', `and reaches all four: ${[...seen].sort().join(', ')}`);
-ok(F.pvRandom.classList.contains('on') && !F.pvPiano.classList.contains('on'), 'the RANDOM pill lights while a random voice plays');
-ok(F.pvRandom.textContent === 'Random · ' + F.FREE_VOICES[F.voice].name, `and names it ("${F.pvRandom.textContent}")`);
+const order = ['bass','cello','flute','electro','laser','robot','monster','alien'];
+ok(F.FREE_CYCLE.join() === order.join(), 'eight sounds: the four instruments, then laser, robot, monster, alien');
+const got = [];
+for (let i = 0; i < 10; i++) { F.freeSetVoice(F.freeNextVoice(), true); got.push(F.voice); }
+ok(got.join() === [...order, 'bass', 'cello'].join(), `SOUNDS steps through them in order and wraps round (${got.join(' ')})`);
+ok(F.pvCycle.classList.contains('on') && !F.pvPiano.classList.contains('on'), 'the SOUNDS pill lights while one of them plays');
+ok(F.pvCycle.innerHTML === '<span class="pvpre">Sounds · </span>Cello',
+   `and names it, the prefix in a span a phone hides ("${F.pvCycle.innerHTML}")`);
 ok(F.FREE_VOICES.bass.shift === -24 && F.FREE_VOICES.cello.shift === -12, 'bass sounds two octaves down, cello one');
-ok(F.FREE_RANDOM.every(v => F.FREE_LEVEL[v] > 0), 'every random voice has a level');
+ok(F.FREE_VOICES.monster.shift === -24 && F.FREE_VOICES.alien.shift === 12, 'monster two octaves down, alien one up');
+ok(F.FREE_CYCLE.every(v => F.FREE_LEVEL[v] > 0 && F.FREE_VOICES[v]), 'every sound has a name and a level');
 F.freeSetVoice('piano', true);
-ok(F.voice === 'piano' && F.pvRandom.textContent === 'Random' && F.pvPiano.classList.contains('on'),
+ok(F.voice === 'piano' && F.pvCycle.textContent === 'Sounds' && F.pvPiano.classList.contains('on'),
    'PIANO puts the standard sound back');
+F.freeSetVoice(F.freeNextVoice(), true);
+ok(F.voice === 'flute', 'and SOUNDS after PIANO carries on where the cycle left off');
+for (const v of order) {
+  F.freeSetVoice(v, false); F.freeDown(20, 70);
+  ok(F.held.get(20)?.v, `${v} holds a note`);
+  F.freeUp(20);
+}
+advance(200);
 
 console.log('\n  -- holding and leaving --');
 F.freeSetVoice('cello', false);
@@ -115,6 +121,8 @@ ok(!F.pianoActive() && !F.free && F.held.size === 0 && !F.el.classList.contains(
    'the home button closes it and drops every held note');
 F.start('freepiano', null);
 ok(F.voice === 'piano', 'coming back starts on the piano again');
+ok(F.freeNextVoice() === 'bass', 'and the first SOUNDS press is the bass again');
+F.freeSetVoice('piano', false);
 F.goHome();
 advance(60000);
 ok(q.size === 0, 'and nothing is left scheduled');
