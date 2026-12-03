@@ -39,8 +39,9 @@ note.
 
 **Rhythm and Write are the odd ones out** and are deliberately kept that way.
 Both own the whole screen until the adult takes it back with the ⌂, and neither
-has items, an order, or anything to get right. Write additionally has no sound
-of any kind and no break — see *The write playground*.
+has items, an order, or anything to get right. Write has no break; since
+2026-12-03 it has the assessment's music and a cycle of spoken prompts — see
+*The write playground*.
 
 Of Rhythm specifically: no braille, no
 print, no items, nothing scored. It owns the whole screen until the adult takes
@@ -96,8 +97,10 @@ three must be done before it advances, then the number's name is spoken.
 A **playground**, not an activity — see *The write playground* for the detail.
 A white page, a finger or a stylus, and ink that **changes colour every time
 you lift off**. Hold **two fingers** down to bring up an eraser and wipe. The
-tracing brush plays under the stroke. Nothing is taught, nothing is scored,
-nothing advances, and there is no music and no brain break.
+tracing brush plays under the stroke, the assessment's music plays under the
+page, and Carl gives a drawing prompt every 25 seconds (vertical lines,
+horizontal lines, a circle). Nothing is scored, nothing advances, and there is
+no brain break.
 
 ### Print Letter Tracing
 
@@ -1016,13 +1019,51 @@ measure it.
 ## The write playground
 
 **No objective.** Nothing to get right, nothing that advances by itself, no
-score, no praise, no reward round and no brain break. A white page for
+score, no reward round and no brain break. Carl's prompts encourage, but they
+judge nothing. A white page for
 practising letter formation with a finger or a stylus, which ends when the
 adult takes it back with the `⌂`. It is the only screen in the app that asks
 nothing of anybody.
 
 White ground, for the same reason the assessment is white: every teaching mode
 here is dark, so a light screen says at a glance that this is not a drill.
+
+### Music and Carl's prompts
+
+The page plays the assessment's music bed (`audio/assessment/background.mp3`,
+the same `assessMusicOn()`/`Off()` and `ASSESS_MUSIC_LEVEL`, 900 ms fades) for
+as long as it is open. One player serves both screens; opening the assessment
+already closes Write, so they never overlap.
+
+Over it Carl gives a rotation of six prompts (`audio/write/prompt-1..6.wav`):
+
+1. "Let's draw some straight lines on the white board. Start at the top and draw down in a straight line."
+2. "That looks good. I can see your straight line! A straight line from top to bottom is called a vertical line."
+3. "Make a few more straight lines."
+4. "Let's draw a straight line from left to right. That's called a horizontal line."
+5. "Now draw me a circle."
+6. "You are getting so good at drawing! Good job!"
+
+The first comes 1.5 s after the page opens, and each one after that starts
+**25 s after the previous one ends** (`WRITE_PROMPT_GAP`). After 6 the
+rotation goes back to 1. Once it has run for **4 minutes**
+(`WRITE_PROMPT_LOOP`), the next slot plays prompt 7 instead, *"Let's start
+over and try that all again! We'll get better at writing and drawing
+together!"*, and the rotation and its 4-minute clock start again from 1.
+**Clear does not move the schedule.** Neither does it clear the page itself:
+prompt 7 says "start over" but leaves the drawing on the page. Leaving with
+the ⌂ stops everything, and the next visit starts from prompt 1.
+
+The prompts do not respond to what is drawn. "I can see your straight line!"
+plays whether or not there is one, and that is accepted for a playground.
+
+The seven clips are the first in the app from **Fish Audio Drama 3** (local
+speech.cpp, the `carl` clone in the Drama 3 console), not Chatterbox.
+Prompts 2 and 6 are seed 1234, because seed 898 dropped "That" and contracted
+"You are". Every take was checked against its script with `qwen3-asr-0.6b`,
+then resampled to 24 kHz and run through `normalize_external_clips.py`.
+**Words were checked by ASR; nobody has listened to them yet.** Tested in
+`tools/write-tests/test_writeprompts.mjs`.
 
 ### The ink changes colour on every pen-up
 

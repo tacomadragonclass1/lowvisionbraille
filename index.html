@@ -4431,6 +4431,17 @@
   const WRITE_ERASE_GRACE = 450;   // ms
   const WRITE_ERASE_SLOP  = 24;    // px of travel
 
+  // Carl's prompts. Six in rotation, each starting WRITE_PROMPT_GAP after the
+  // last one FINISHED; once the rotation has run WRITE_PROMPT_LOOP, the next
+  // slot plays the seventh ("Let's start over...") instead, and the rotation
+  // and its clock begin again from the first. Clear never touches any of it.
+  // Rendered with Drama 3 (Fish Audio), carl voice - see the manifest.
+  const WRITE_PROMPTS = [1,2,3,4,5,6].map(n=>`audio/write/prompt-${n}.wav`);
+  const WRITE_PROMPT_RESTART = 'audio/write/prompt-7.wav';
+  const WRITE_PROMPT_FIRST = 1500;     // ms after the page opens
+  const WRITE_PROMPT_GAP   = 25000;    // ms from one prompt's end to the next
+  const WRITE_PROMPT_LOOP  = 240000;   // ms of rotation before the restart line
+
   const writeEl     = document.getElementById('write');
   const writeCanvas = document.getElementById('writeCanvas');
   const writeHint   = document.getElementById('writeHint');
@@ -4439,6 +4450,7 @@
   const wctx = writeCanvas.getContext('2d');
 
   let wOn=false;
+  let wPromptIdx=0, wPromptTimer=null, wPromptT0=0;
   let wInk=0;              // index into WRITE_INK; advances on every pen-up
   // The page, as an ordered DISPLAY LIST. An erase is an entry in it like any
   // stroke, which is what lets a resize repaint reproduce the page exactly -
@@ -4670,6 +4682,30 @@
     writeHint.classList.remove('gone');
   }
 
+  // One slot of the prompt schedule. `run` is the runId this visit started
+  // under: anything that left the page bumps runId, so a stale timer or a
+  // late 'ended' does nothing.
+  function writePromptSlot(run) {
+    wPromptTimer=null;
+    if (!wOn || run!==runId) return;
+    let src;
+    if (performance.now()-wPromptT0 >= WRITE_PROMPT_LOOP) {
+      src=WRITE_PROMPT_RESTART; wPromptIdx=0;
+    } else {
+      src=WRITE_PROMPTS[wPromptIdx];
+      wPromptIdx=(wPromptIdx+1)%WRITE_PROMPTS.length;
+    }
+    playClip(src,()=>{
+      if (!wOn || run!==runId) return;
+      // The four minutes restart once the restart line has finished.
+      if (src===WRITE_PROMPT_RESTART) wPromptT0=performance.now();
+      wPromptTimer=setTimeout(()=>writePromptSlot(run),WRITE_PROMPT_GAP);
+    });
+  }
+  function writePromptsStop() {
+    if (wPromptTimer) { clearTimeout(wPromptTimer); wPromptTimer=null; }
+  }
+
   function startWrite() {
     runId++;
     setInputLocked(false);
@@ -4690,11 +4726,24 @@
     writeHint.classList.remove('gone');
     // After the class lands, so the canvas has a size to measure.
     writeResize();
+    // The assessment's music bed, and Carl's prompts over it. Every clip goes
+    // into the cache now, so the student's first taps unlock them all for a
+    // strict-autoplay browser before they are due.
+    assessMusicOn();
+    for (const src of [...WRITE_PROMPTS,WRITE_PROMPT_RESTART]) clip(src);
+    writePromptsStop();
+    wPromptIdx=0; wPromptT0=performance.now();
+    const run=runId;
+    wPromptTimer=setTimeout(()=>writePromptSlot(run),WRITE_PROMPT_FIRST);
   }
 
   function endWrite() {
     if (!wOn) return;
     wOn=false;
+    writePromptsStop();
+    assessMusicOff();
+    if (currentClip && WRITE_PROMPTS.concat(WRITE_PROMPT_RESTART).some(s=>currentClip.src.endsWith(s)))
+      { try { currentClip.pause(); } catch {} }
     writeResetGesture();
     writeEl.classList.remove('on');
     writeEl.setAttribute('aria-hidden','true');
