@@ -4439,7 +4439,7 @@
   const WRITE_PROMPTS = [1,2,3,4,5,6].map(n=>`audio/write/prompt-${n}.wav`);
   const WRITE_PROMPT_RESTART = 'audio/write/prompt-7.wav';
   const WRITE_PROMPT_FIRST = 1500;     // ms after the page opens
-  const WRITE_PROMPT_GAP   = 25000;    // ms from one prompt's end to the next
+  const WRITE_PROMPT_GAP   = 20000;    // ms from one prompt's end to the next (25 s felt long in use)
   const WRITE_PROMPT_LOOP  = 240000;   // ms of rotation before the restart line
 
   const writeEl     = document.getElementById('write');
@@ -5225,7 +5225,7 @@
                       // is not the same as wrong and is left out of the percentage.
   let aNeed=[];       // the current letter's dots, ascending
   let aStep=0;        // how far along that order the student has got
-  let aMusic=null, aMusicRamp=null;
+  let aMusic=null, aMusicRamp=null, aMusicWant=false;
 
   function assessActive() { return aOn; }
   const aWords = () => aKind==='words';
@@ -5246,13 +5246,24 @@
     },40);
   }
   function assessMusicOn() {
-    if (!aMusic) { aMusic=new Audio(ASSESS_MUSIC); aMusic.loop=true; }
+    if (!aMusic) {
+      aMusic=new Audio(ASSESS_MUSIC); aMusic.loop=true;
+      // `loop` alone was not enough on the tablet: the 3:26 track played
+      // once and stopped. If it ever ends while it is wanted, start it again.
+      aMusic.addEventListener('ended',()=>{
+        if (!aMusicWant) return;
+        try { aMusic.currentTime=0; } catch {}
+        const p=aMusic.play(); if (p&&p.catch) p.catch(()=>{});
+      });
+    }
+    aMusicWant=true;
     aMusic.volume=0;
     const played=aMusic.play();
     if (played&&played.catch) played.catch(()=>{});
     assessMusicRamp(ASSESS_MUSIC_LEVEL,null);
   }
   function assessMusicOff() {
+    aMusicWant=false;
     if (!aMusic) return;
     assessMusicRamp(0,()=>{ try { aMusic.pause(); aMusic.currentTime=0; } catch {} });
   }

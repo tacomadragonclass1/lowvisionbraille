@@ -98,7 +98,7 @@ A **playground**, not an activity — see *The write playground* for the detail.
 A white page, a finger or a stylus, and ink that **changes colour every time
 you lift off**. Hold **two fingers** down to bring up an eraser and wipe. The
 tracing brush plays under the stroke, the assessment's music plays under the
-page, and Carl gives a drawing prompt every 25 seconds (vertical lines,
+page, and Carl gives a drawing prompt every 20 seconds (vertical lines,
 horizontal lines, a circle). Nothing is scored, nothing advances, and there is
 no brain break.
 
@@ -1034,6 +1034,14 @@ The page plays the assessment's music bed (`audio/assessment/background.mp3`,
 the same `assessMusicOn()`/`Off()` and `ASSESS_MUSIC_LEVEL`, 900 ms fades) for
 as long as it is open. One player serves both screens; opening the assessment
 already closes Write, so they never overlap.
+The track is set to `loop`, but on the tablet it played once and stopped. So
+an `ended` listener also restarts it from the top whenever the music is still
+wanted. The file was 3:26 with 2.2 s of near-silence before the music and
+about 14 s of digital silence after it, which left a gap of several seconds at
+every repeat. It is now cut to the music itself, from 2.10 s to 192.10 s
+(3:10), with a 10 ms fade in and 30 ms fade out so the cut cannot click, and
+re-encoded at the same 192 kbps / 48 kHz stereo. The untrimmed original is in
+git history.
 
 Over it Carl gives a rotation of six prompts (`audio/write/prompt-1..6.wav`):
 
@@ -1045,7 +1053,7 @@ Over it Carl gives a rotation of six prompts (`audio/write/prompt-1..6.wav`):
 6. "You are getting so good at drawing! Good job!"
 
 The first comes 1.5 s after the page opens, and each one after that starts
-**25 s after the previous one ends** (`WRITE_PROMPT_GAP`). After 6 the
+**20 s after the previous one ends** (`WRITE_PROMPT_GAP`; it was 25 s, which felt too long on the tablet). After 6 the
 rotation goes back to 1. Once it has run for **4 minutes**
 (`WRITE_PROMPT_LOOP`), the next slot plays prompt 7 instead, *"Let's start
 over and try that all again! We'll get better at writing and drawing

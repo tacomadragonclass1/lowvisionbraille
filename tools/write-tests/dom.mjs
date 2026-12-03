@@ -142,8 +142,10 @@ export function loadApp(htmlPath, expose='') {
   g.Audio = class {
     constructor(s) { this.src = s; this.volume = 1; this.currentTime = 0; this.duration = 2;
                      this.readyState = 4; this.loop = false; }
-    play() { return Promise.resolve(); } pause() {} load() {}
-    addEventListener(t, f) { if (t === 'loadedmetadata' || t === 'canplaythrough') setTimeout(f, 0); }
+    play() { this.plays = (this.plays || 0) + 1; return Promise.resolve(); } pause() {} load() {}
+    addEventListener(t, f) { if (t === 'loadedmetadata' || t === 'canplaythrough') setTimeout(f, 0);
+                             else (this._on ||= {})[t] = [...((this._on || {})[t] || []), f]; }
+    fire(t) { for (const f of (this._on || {})[t] || []) f(); }
     removeEventListener() {} };
   g.AudioContext = FakeAudioCtx; g.webkitAudioContext = FakeAudioCtx;
   g.window.AudioContext = FakeAudioCtx;   // the app looks it up on window
