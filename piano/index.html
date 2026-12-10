@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Piano</title>
+<style>
+  html,body { margin:0; height:100%; overflow:hidden; background:#000; touch-action:none;
+              user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; }
+  body { display:flex; flex-direction:column; height:100dvh; font-family:Arial,Helvetica,sans-serif; }
+  #stage { flex:1; min-height:0; display:grid; place-items:center; padding:12px 0; }
+  #pianoKeys { display:flex; gap:clamp(3px,.5vw,7px); width:min(96vw,2200px); height:min(100%,700px); }
+  .pkey { position:relative; box-sizing:border-box; transition:background-color .12s; }
+  .pkey.white { flex:1 1 0; background:#fff;
+                border-radius:0 0 clamp(8px,1.3vw,18px) clamp(8px,1.3vw,18px); }
+  .pkey.black { position:absolute; top:0; height:60%; z-index:2; background:#000; width:62%;
+                left:calc(clamp(3px,.5vw,7px) / -2); transform:translateX(-50%);
+                border:clamp(3px,.4vw,5px) solid #000; border-top:0;
+                border-radius:0 0 clamp(6px,.9vw,12px) clamp(6px,.9vw,12px); }
+  .pkey.lit { background:#ffd60a; }
+  .pname { position:absolute; left:0; right:0; top:4%; text-align:center; pointer-events:none;
+           font:700 clamp(18px,3.4vmin,40px)/1 system-ui,sans-serif; color:rgba(0,0,0,.13);
+           text-shadow:0 1px 0 rgba(255,255,255,.95), 0 -1px 0 rgba(0,0,0,.18); }
+  .pkey.black > .pname { font-size:clamp(13px,2.4vmin,28px); color:rgba(255,255,255,.13);
+           text-shadow:0 -1px 0 rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.12); }
+  button { font:700 clamp(18px,3vh,28px)/1.1 Arial,Helvetica,sans-serif; color:#f2f2f2; background:#161616;
+           border:3px solid #7a7a7a; border-radius:999px; min-height:60px; touch-action:manipulation; }
+  button.on { background:#ffd60a; border-color:#ffd60a; color:#000; }
+  #bar { display:flex; justify-content:center; gap:clamp(8px,2vw,18px);
+         padding:0 10px max(14px,env(safe-area-inset-bottom)); }
+  #prev,#next { min-width:76px; }
+  #name { min-width:min(46vw,360px); background:#ffd60a; border-color:#ffd60a; color:#000; }
+  #full { min-width:60px; }
+  @media (max-width:640px) { #prev,#next,#full { min-width:56px; padding:0; } #name { min-width:0; flex:1; } }
+  #menu { position:fixed; inset:0; z-index:10; background:#000; display:none; overflow:auto;
+          touch-action:pan-y; padding:16px; box-sizing:border-box;
+          grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); grid-auto-rows:minmax(72px,1fr); gap:12px; }
+  #menu.on { display:grid; }
+  #menu button { border-radius:18px; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="pianoKeys"></div></div>
+<div id="bar">
+  <button type="button" id="prev" aria-label="Previous sound">&#9664;</button>
+  <button type="button" id="name" aria-label="Choose a sound">Piano</button>
+  <button type="button" id="next" aria-label="Next sound">&#9654;</button>
+  <button type="button" id="full" aria-label="Full screen">&#9974;</button>
+</div>
+<div id="menu"></div>
+<script src="samples.js"></script>
+<script>
+"use strict";
+let audioCtx=null, masterGain=null, pnBus=null, pnEcho=null, reverbIn=null;
+const pnNodes=[];
+function audio() {
+  if (!audioCtx) {
+    const Ctor=window.AudioContext||window.webkitAudioContext;
+    audioCtx=new Ctor({latencyHint:'interactive'});
+    masterGain=audioCtx.createGain();
+    const limiter=audioCtx.createDynamicsCompressor();
+    limiter.threshold.value=-12; limiter.knee.value=18; limiter.ratio.value=4;
+    limiter.attack.value=.004; limiter.release.value=.18;
+    masterGain.connect(limiter); limiter.connect(audioCtx.destination);
+    pnBus=audioCtx.createGain(); pnBus.gain.value=.9; pnBus.connect(masterGain);
+    reverbIn=makeReverb(audioCtx,pnBus);
+  }
+  if (audioCtx.state==='suspended') audioCtx.resume().catch(()=>{});
+  return audioCtx;
+}
+// A small warm hall for the recorded instruments, built from decaying noise.
+function makeReverb(ac,dest) {
+  const secs=2, len=Math.floor(ac.sampleRate*secs), ir=ac.createBuffer(2,len,ac.sampleRate);
+  for (let c=0;c<2;c++) {
+    const d=ir.getChannelData(c); let low=0, seed=12345+c*999;
+    for (let i=Math.floor(ac.sampleRate*.012);i<len;i++) {
+      seed=(seed*16807)%2147483647;
+      low+=.45*(seed/1073741823.5-1-low);
+      d[i]=low*Math.pow(1-i/len,3.2);
+    }
+  }
+  const conv=ac.createConvolver(), wet=ac.createGain();
+  conv.buffer=ir; wet.gain.value=.22; conv.connect(wet); wet.connect(dest);
+  return conv;
+}
+const midiFreq=m=>440*Math.pow(2,(m-69)/12);
+const pianoBusNode=()=>{ audio(); return pnBus; };
+const FREE_MAX_HOLD_MS=6000;   // a resting palm must not drone forever
+
+// ------------------------------------------- synthesised sounds (from the app) ---
+  // A struck-string voice: a few sine partials, very slightly stretched the
+  // way real strings are, through a lowpass that closes as the note decays -
+  // bright on the strike, mellow in the ring. Lower notes ring longer.
+  function pianoNote(midi,vol=.26) {
+    const ac=audio(), bus=pianoBusNode(); if (!ac||!bus) return;
+    const f=midiFreq(midi), t0=ac.currentTime;
+    const dur=Math.max(1.8,4.4-(midi-57)*.09);
+    const out=ac.createGain();
+    out.gain.setValueAtTime(0,t0);
+    out.gain.linearRampToValueAtTime(vol,t0+.006);
+    out.gain.exponentialRampToValueAtTime(vol*.32,t0+.4);
+    out.gain.exponentialRampToValueAtTime(.0004,t0+dur);
+    const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=.5;
+    lp.frequency.setValueAtTime(Math.min(14000,f*10),t0);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(f*2.2,700),t0+dur*.7);
+    lp.connect(out); out.connect(bus);
+    for (const [k,a] of [[1,1],[2,.45],[3,.24],[4,.12],[5,.07],[6,.035]]) {
+      const o=ac.createOscillator(), g=ac.createGain();
+      o.type='sine'; o.frequency.value=f*k*(1+.00035*k*k); g.gain.value=a;
+      o.connect(g).connect(lp); o.start(t0); o.stop(t0+dur+.05);
+      pnNodes.push(o);
+      o.onended=()=>{ const i=pnNodes.indexOf(o); if (i>=0) pnNodes.splice(i,1); };
+    }
+  }
+
+
+const FREE_VOICES = {
+  bass:{shift:-24}, cello:{shift:-12}, flute:{shift:0}, electro:{shift:0},
+  laser:{shift:0}, robot:{shift:0}, monster:{shift:-24}, alien:{shift:12},
+};
+const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112,
+                     laser:.14, robot:.155, monster:.089, alien:.12 };
+
+  // The electro voice's echo: one feedback delay on the piano bus, built once.
+  function pianoEcho(ac,bus) {
+    if (pnEcho && pnEcho.context===ac) return pnEcho;
+    const input=ac.createGain(), d=ac.createDelay(1), fb=ac.createGain(), wet=ac.createGain();
+    d.delayTime.value=.27; fb.gain.value=.38; wet.gain.value=.32;
+    input.connect(d); d.connect(fb); fb.connect(d); d.connect(wet); wet.connect(bus);
+    pnEcho=input; return input;
+  }
+
+  // One held note in one of the non-piano voices. Returns its release.
+  // Envelope and release are separate gains so a release can start from
+  // wherever the envelope is, with nothing that Firefox lacks.
+  function synthVoice(ac,dest,voice,midi,echo) {
+    const f=midiFreq(midi+FREE_VOICES[voice].shift), t0=ac.currentTime, vol=FREE_LEVEL[voice];
+    const env=ac.createGain(), rel=ac.createGain(), nodes=[];
+    env.connect(rel); rel.connect(dest);
+    const osc=(type,freq,amp,to)=>{
+      const o=ac.createOscillator(), g=ac.createGain();
+      o.type=type; o.frequency.value=freq; g.gain.value=amp;
+      o.connect(g); g.connect(to); o.start(t0); nodes.push(o); return o;
+    };
+    const vibrato=(os,rate,depth,delay)=>{
+      const l=ac.createOscillator(), lg=ac.createGain();
+      l.frequency.value=rate; lg.gain.setValueAtTime(0,t0);
+      lg.gain.linearRampToValueAtTime(0,t0+delay);
+      lg.gain.linearRampToValueAtTime(depth,t0+delay+.4);
+      l.connect(lg); for (const o of os) lg.connect(o.frequency);
+      l.start(t0); nodes.push(l);
+    };
+    let tau=.08;
+    env.gain.setValueAtTime(0,t0);
+    if (voice==='bass') {
+      // A plucked electric bass: a round sine body and a little sawtooth
+      // bite through a lowpass that closes right after the pluck.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=2;
+      lp.frequency.setValueAtTime(f*7,t0); lp.frequency.exponentialRampToValueAtTime(f*2.4,t0+.35);
+      lp.connect(env);
+      osc('sine',f,1,lp); osc('sawtooth',f,.4,lp); osc('sine',f*2,.18,lp);
+      env.gain.linearRampToValueAtTime(vol,t0+.008);
+      env.gain.exponentialRampToValueAtTime(vol*.45,t0+.3);
+      env.gain.exponentialRampToValueAtTime(vol*.08,t0+3);
+      tau=.06;
+    } else if (voice==='cello') {
+      // Bowed: two slightly detuned saws, a slow swell, a warm lowpass with
+      // a body resonance, and vibrato that arrives once the note settles.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=.8;
+      lp.frequency.value=Math.min(3200,f*6);
+      const body=ac.createBiquadFilter(); body.type='peaking';
+      body.frequency.value=260; body.Q.value=1.2; body.gain.value=6;
+      lp.connect(body); body.connect(env);
+      const a=osc('sawtooth',f,1,lp), b=osc('sawtooth',f*1.003,.8,lp);
+      vibrato([a,b],5.3,f*.006,.25);
+      env.gain.linearRampToValueAtTime(vol,t0+.14);
+      env.gain.linearRampToValueAtTime(vol*.85,t0+.5);
+      tau=.12;
+    } else if (voice==='flute') {
+      // Nearly a pure tone, a breath of noise on the attack, gentle vibrato.
+      const a=osc('sine',f,1,env), b=osc('sine',f*2,.16,env); osc('sine',f*3,.05,env);
+      vibrato([a,b],5,f*.004,.3);
+      const n=ac.createBufferSource(), len=Math.floor(ac.sampleRate*.5);
+      const buf=ac.createBuffer(1,len,ac.sampleRate), d=buf.getChannelData(0);
+      for (let i=0;i<len;i++) d[i]=Math.random()*2-1;
+      n.buffer=buf; n.loop=true;
+      const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=f*2; bp.Q.value=1.4;
+      const ng=ac.createGain(); ng.gain.setValueAtTime(.5,t0);
+      ng.gain.exponentialRampToValueAtTime(.08,t0+.25);
+      n.connect(bp); bp.connect(ng); ng.connect(env); n.start(t0); nodes.push(n);
+      env.gain.linearRampToValueAtTime(vol,t0+.07);
+      tau=.06;
+    } else if (voice==='laser') {
+      // A sci-fi blaster: a square that dives from three octaves up onto the
+      // note, re-firing every 180 ms for as long as the finger stays down -
+      // pew pew pew - each shot landing on the key's own pitch.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=4;
+      lp.frequency.value=Math.min(12000,f*12); lp.connect(env);
+      const a=osc('square',f,1,lp), b=osc('sawtooth',f*1.01,.5,lp), P=.18;
+      for (let i=0;i*P<FREE_MAX_HOLD_MS/1000+.2;i++) {
+        const t=t0+i*P;
+        for (const o of [a,b]) {
+          o.frequency.setValueAtTime(o===a?f*8:f*8.08,t);
+          o.frequency.exponentialRampToValueAtTime(o===a?f:f*1.01,t+.11);
+        }
+        env.gain.setValueAtTime(vol,t+.002);
+        env.gain.exponentialRampToValueAtTime(vol*.15,t+P-.01);
+      }
+      if (echo) rel.connect(echo);
+      tau=.03;
+    } else if (voice==='robot') {
+      // Ring-modulated and bit-crushed: a square multiplied by a 32 Hz sine
+      // (the old-film robot voice) through an eight-step staircase, with a
+      // 12 Hz chop on top so it buzzes like machinery.
+      const crush=ac.createWaveShaper(), c=new Float32Array(1024);
+      for (let i=0;i<1024;i++) c[i]=Math.round((i/511.5-1)*4)/4;
+      crush.curve=c;
+      const ring=ac.createGain(); ring.gain.value=0;
+      const rm=ac.createOscillator(); rm.frequency.value=32; rm.connect(ring.gain); rm.start(t0); nodes.push(rm);
+      const chop=ac.createGain(); chop.gain.value=.75;
+      const cl=ac.createOscillator(), cg=ac.createGain(); cl.type='square'; cl.frequency.value=12;
+      cg.gain.value=.25; cl.connect(cg); cg.connect(chop.gain); cl.start(t0); nodes.push(cl);
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=Math.min(6000,f*10);
+      ring.connect(crush); crush.connect(chop); chop.connect(lp); lp.connect(env);
+      osc('square',f,.9,ring); osc('sine',f,.5,ring);
+      env.gain.linearRampToValueAtTime(vol,t0+.01);
+      tau=.04;
+    } else if (voice==='monster') {
+      // A growl two octaves down: two saws and a sub, driven hard through a
+      // tanh distortion, then a resonant lowpass that wobbles open and shut
+      // three times a second.
+      const drive=ac.createWaveShaper(), c=new Float32Array(1024);
+      for (let i=0;i<1024;i++) c[i]=Math.tanh((i/511.5-1)*9);
+      drive.curve=c; drive.oversample='2x';
+      const pre=ac.createGain(); pre.gain.value=.5;
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=7; lp.frequency.value=700;
+      const w=ac.createOscillator(), wg=ac.createGain(); w.frequency.value=3; wg.gain.value=520;
+      w.connect(wg); wg.connect(lp.frequency); w.start(t0); nodes.push(w);
+      pre.connect(drive); drive.connect(lp); lp.connect(env);
+      osc('sawtooth',f,1,pre); osc('sawtooth',f*1.012,1,pre); osc('sine',f/2,.8,pre);
+      env.gain.linearRampToValueAtTime(vol,t0+.05);
+      tau=.1;
+    } else if (voice==='alien') {
+      // A flying saucer an octave up: it swoops up onto the note from an
+      // octave below, then warbles a whole tone either side seven times a
+      // second, into the echo.
+      const a=osc('sine',f,1,env), b=osc('triangle',f*2.005,.25,env);
+      for (const o of [a,b]) {
+        const k=o===a?1:2.005;
+        o.frequency.setValueAtTime(f*k*.5,t0);
+        o.frequency.exponentialRampToValueAtTime(f*k,t0+.22);
+      }
+      const l=ac.createOscillator(), lg=ac.createGain(), lg2=ac.createGain();
+      l.frequency.value=7; lg.gain.setValueAtTime(0,t0);
+      lg.gain.linearRampToValueAtTime(f*.12,t0+.3); lg2.gain.value=2.005;
+      l.connect(lg); lg.connect(a.frequency); lg.connect(lg2); lg2.connect(b.frequency);
+      l.start(t0); nodes.push(l);
+      env.gain.linearRampToValueAtTime(vol,t0+.08);
+      if (echo) rel.connect(echo);
+      tau=.08;
+    } else {
+      // Electro: a detuned saw pair over a square an octave down, through a
+      // resonant filter that sweeps down from bright, into the echo.
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=9;
+      lp.frequency.setValueAtTime(Math.min(9000,f*14),t0);
+      lp.frequency.exponentialRampToValueAtTime(f*2.2,t0+.35);
+      lp.connect(env);
+      osc('sawtooth',f,1,lp); osc('sawtooth',f*1.007,1,lp); osc('square',f/2,.5,lp);
+      env.gain.linearRampToValueAtTime(vol,t0+.004);
+      env.gain.exponentialRampToValueAtTime(vol*.6,t0+.2);
+      if (echo) rel.connect(echo);
+      tau=.05;
+    }
+    let released=false;
+    return { nodes, release() {
+      if (released) return; released=true;
+      const t=ac.currentTime;
+      try { rel.gain.setTargetAtTime(0,t,tau); } catch {}
+      for (const o of nodes) { try { o.stop(t+tau*10); } catch {} }
+    } };
+  }
+
+
+// ------------------------------------------------------- recorded instruments ---
+// shift: bells and xylophone sound an octave up, as the real ones do.
+// held: sustains while the finger is down; otherwise it rings and dies away.
+const SAMPLED = {
+  grand:   {level:0.89,  shift:0,  held:false, release:.18},
+  harp:    {level:0.91,  shift:0,  held:false, release:.6},
+  violin:  {level:0.56,  shift:0,  held:true,  release:.12},
+  strings: {level:0.60,  shift:0,  held:true,  release:.25},
+  trumpet: {level:0.48,  shift:0,  held:true,  release:.07},
+  clarinet:{level:0.58,  shift:0,  held:true,  release:.08},
+  marimba: {level:0.93,  shift:0,  held:false, release:.5},
+  xylo:    {level:0.85,  shift:12, held:false, release:.5},
+  glock:   {level:0.79,  shift:12, held:false, release:1},
+  organ:   {level:0.52,  shift:0,  held:true,  release:.1},
+};
+const buffers={};
+function load(id) {
+  const ac=audio();
+  return buffers[id] || (buffers[id]=Promise.all(window.SAMPLES[id].map(z=>{
+    const bytes=Uint8Array.from(atob(z.data),c=>c.charCodeAt(0));
+    return ac.decodeAudioData(bytes.buffer).then(buf=>{ z.buf=buf; return z; });
+  })));
+}
+// Returns { nodes, release() } like synthVoice, so a held key treats both alike.
+function sampleVoice(ac,dest,wet,id,midi) {
+  const def=SAMPLED[id], want=midi+def.shift;
+  let z=null;
+  for (const c of window.SAMPLES[id])
+    if (c.buf && (!z || Math.abs(c.root-want)<Math.abs(z.root-want))) z=c;
+  if (!z) return null;
+  const src=ac.createBufferSource(), env=ac.createGain();
+  src.buffer=z.buf; src.playbackRate.value=Math.pow(2,(want-z.root)/12);
+  if (def.held) { src.loop=true; src.loopStart=z.ls; src.loopEnd=z.le; }
+  env.gain.value=def.level;
+  src.connect(env); env.connect(dest); if (wet) env.connect(wet);
+  src.start();
+  let released=false;
+  return { nodes:[src], release() {
+    if (released) return; released=true;
+    const t=ac.currentTime;
+    env.gain.setTargetAtTime(0,t,def.release);
+    try { src.stop(t+def.release*8); } catch {}
+  } };
+}
+
+// ----------------------------------------------------------------- sounds ---
+const SOUNDS=[
+  ['piano','Piano'],['grand','Real Piano'],['harp','Harp'],['violin','Violin'],
+  ['strings','String Orchestra'],['trumpet','Trumpet'],['clarinet','Clarinet'],
+  ['marimba','Marimba'],['xylo','Xylophone'],['glock','Bells'],['organ','Pipe Organ'],
+  ['bass','Bass'],['cello','Cello'],['flute','Flute'],['electro','Electro'],
+  ['laser','Laser'],['robot','Robot'],['monster','Monster'],['alien','Alien'],
+];
+let voice='piano';
+// Strike one note. Returns something with release(), or null if it just rings.
+function play(midi) {
+  const ac=audio();
+  if (voice==='piano') { pianoNote(midi); return null; }
+  const v = SAMPLED[voice] ? sampleVoice(ac,pnBus,reverbIn,voice,midi)
+                           : synthVoice(ac,pnBus,voice,midi,pianoEcho(ac,pnBus));
+  if (!v) return null;
+  for (const n of v.nodes) {
+    pnNodes.push(n);
+    n.onended=()=>{ const i=pnNodes.indexOf(n); if (i>=0) pnNodes.splice(i,1); };
+  }
+  return v;
+}
+
+// --------------------------------------------------------------- keyboard ---
+const keysEl=document.getElementById('pianoKeys'), keys=new Map();
+const NOTE_NAMES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+for (let m=65;m<=83;m++) {                       // F4..B5
+  if ([1,3,6,8,10].includes(m%12)) continue;
+  const make=(midi,cls)=>{
+    const k=document.createElement('div'), b=document.createElement('b');
+    k.className='pkey '+cls; k.dataset.midi=midi;
+    b.className='pname'; b.textContent=NOTE_NAMES[midi%12];
+    k.appendChild(b); keys.set(midi,k); return k;
+  };
+  const white=make(m,'white');
+  keysEl.appendChild(white);
+  if (m-1>=65 && [1,3,6,8,10].includes((m-1)%12)) white.appendChild(make(m-1,'black'));
+}
+
+const held=new Map(), down=new Set();
+function press(id,midi) {
+  release(id);
+  const k=keys.get(midi); k.classList.add('lit');
+  const h={midi,v:play(midi)};
+  h.timer=setTimeout(()=>{ if (held.get(id)===h) release(id); },FREE_MAX_HOLD_MS);
+  held.set(id,h);
+}
+function release(id) {
+  const h=held.get(id); if (!h) return;
+  held.delete(id); clearTimeout(h.timer);
+  if (h.v) h.v.release();
+  if (![...held.values()].some(o=>o.midi===h.midi))
+    setTimeout(()=>{ if (![...held.values()].some(o=>o.midi===h.midi)) keys.get(h.midi).classList.remove('lit'); },120);
+}
+// Dragging across the keys plays every key crossed.
+function slide(id,x,y) {
+  if (!down.has(id)) return;
+  const k=document.elementFromPoint(x,y)?.closest('.pkey');
+  const m=k ? Number(k.dataset.midi) : null, h=held.get(id);
+  if (h && h.midi===m) return;
+  release(id);
+  if (m!==null) press(id,m);
+}
+const lift=id=>{ down.delete(id); release(id); };
+
+keysEl.addEventListener('pointerdown',e=>{
+  if (e.pointerType==='touch') return;           // fingers: touch events below
+  e.preventDefault(); down.add(e.pointerId); slide(e.pointerId,e.clientX,e.clientY);
+});
+document.addEventListener('pointermove',e=>{ if (e.pointerType!=='touch') slide(e.pointerId,e.clientX,e.clientY); });
+for (const t of ['pointerup','pointercancel'])
+  document.addEventListener(t,e=>{ if (e.pointerType!=='touch') lift(e.pointerId); });
+const fingers=fn=>e=>{ e.preventDefault(); for (const t of e.changedTouches) fn('t'+t.identifier,t); };
+keysEl.addEventListener('touchstart',fingers((id,t)=>{ down.add(id); slide(id,t.clientX,t.clientY); }),{passive:false});
+keysEl.addEventListener('touchmove',fingers((id,t)=>slide(id,t.clientX,t.clientY)),{passive:false});
+keysEl.addEventListener('touchend',fingers(lift),{passive:false});
+keysEl.addEventListener('touchcancel',fingers(lift),{passive:false});
+
+// ------------------------------------------------------------ sound picker ---
+const $=id=>document.getElementById(id);
+const menu=$('menu');
+async function choose(id) {
+  voice=id;
+  $('name').textContent=SOUNDS.find(s=>s[0]===id)[1];
+  for (const b of menu.children) b.classList.toggle('on',b.dataset.id===id);
+  menu.classList.remove('on');
+  audio();
+  if (SAMPLED[id]) await load(id);
+  if (voice!==id) return;
+  const v=play(74);                              // a short D, so the change is heard
+  if (v) setTimeout(()=>v.release(),600);
+}
+for (const [id,label] of SOUNDS) {
+  const b=document.createElement('button');
+  b.type='button'; b.dataset.id=id; b.textContent=label;
+  b.classList.toggle('on',id===voice);
+  b.addEventListener('click',()=>choose(id));
+  menu.appendChild(b);
+}
+const step=d=>choose(SOUNDS[(SOUNDS.findIndex(s=>s[0]===voice)+d+SOUNDS.length)%SOUNDS.length][0]);
+$('prev').addEventListener('click',()=>step(-1));
+$('next').addEventListener('click',()=>step(1));
+$('name').addEventListener('click',()=>menu.classList.add('on'));
+$('full').addEventListener('click',()=>{
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+});
+// Unlock audio on the first touch, and have every recording ready.
+Object.keys(SAMPLED).forEach(load);
+document.addEventListener('pointerdown',audio,{capture:true,passive:true});
+document.addEventListener('touchend',audio,{capture:true,passive:true});
+</script>
+</body>
+</html>
