@@ -14,7 +14,7 @@ import numpy as np
 REPO = 'sgossner/VSCO-2-CE'
 RAW = f'https://raw.githubusercontent.com/{REPO}/master/'
 SR = 44100
-KEYS = (65, 83)                      # F4..B5, the app's keyboard
+KEYS = (53, 83)                      # F3..B5, the keyboard
 NAME = re.compile(r'_([A-G]#?)(\d)(?:_|$)')
 PC = dict(C=0, D=2, E=4, F=5, G=7, A=9, B=11)
 
@@ -28,7 +28,7 @@ INSTRUMENTS = {
     'clarinet': ('Woodwinds/Clarinet/susLong',   r'_v2_',            0, 4.0, True),
     'marimba':  ('Percussion/Marimba',           r'.',               0, 2.5, False),
     'xylo':     ('Percussion/Xylo',              r'.',              12, 1.6, False),
-    'glock':    ('Percussion/Glock',             r'.',              12, 3.0, False),
+    'glock':    ('Percussion/Glock',             r'.',              24, 3.0, False),
     'organ':    ('Keys/Organ/Loud',              r'Man3',            0, 4.0, True),
 }
 
