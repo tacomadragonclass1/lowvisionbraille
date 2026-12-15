@@ -11,7 +11,7 @@ or `?layout=laptop` in the address sets it too.
 
 - **Laptop:** the keys fill most of the screen, with the sound pills underneath.
 - **Classroom** (the big wall screen): the keyboard sits on the bottom edge, low enough for the
-  students to reach, with the sound pills just above it.
+  students to reach, with the sound pills beneath it on the bottom edge.
 
 ## Sounds
 
