@@ -53,7 +53,15 @@ self.addEventListener('install', e => {
     const cache = await caches.open(CACHE);
     let i = 0;
     const worker = async () => { while (i < ASSETS.length) { const [p, h] = ASSETS[i++]; await store(cache, p, h); } };
-    await Promise.all(Array.from({ length: 6 }, worker));
+    try {
+      await Promise.all(Array.from({ length: 6 }, worker));
+    } catch (err) {
+      // Tell the page (it is not controlled yet on a first visit), then fail
+      // the install. The page retries by registering again.
+      for (const c of await self.clients.matchAll({ includeUncontrolled: true }))
+        c.postMessage({ lvbError: String(err && err.message || err) });
+      throw err;
+    }
     await cache.put(MARKER, new Response(VERSION));
     await self.skipWaiting();
   })());

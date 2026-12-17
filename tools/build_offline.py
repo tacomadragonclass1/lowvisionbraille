@@ -113,9 +113,22 @@ OFFLINE_JS = r"""
   if(!('serviceWorker' in navigator) || !window.caches){
     show('This browser cannot save the app for offline use','bad',8000); return;
   }
-  navigator.serviceWorker.register(SW,{scope:SCOPE}).catch(function(e){
-    show('Could not save for offline: '+(e&&e.message||e),'bad',10000);
+  // A failed save (no wifi mid-download, or the site still updating right
+  // after a change) says so and tries again by itself.
+  var failed=false;
+  function register(){
+    failed=false;
+    navigator.serviceWorker.register(SW,{scope:SCOPE}).catch(function(e){
+      show('Could not save for offline: '+(e&&e.message||e),'bad',10000);
+    });
+  }
+  navigator.serviceWorker.addEventListener('message',function(e){
+    if(!e.data||!e.data.lvbError||failed) return;
+    failed=true;
+    show('Saving for offline paused — will retry. Keep wifi on.','bad');
+    setTimeout(function(){ register(); setTimeout(poll,1000); },20000);
   });
+  register();
   try{ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist(); }catch(e){}
   // Ready = some offline cache carries the marker the worker writes LAST,
   // after every file is stored and checked. Progress is the count in this
@@ -139,6 +152,7 @@ OFFLINE_JS = r"""
       var mine=list.filter(function(x){ return x.k===PREFIX+VERSION; })[0];
       var p=mine ? mine.c.keys().then(function(ks){ return ks.length; }) : Promise.resolve(0);
       return p.then(function(n){
+        if(failed) return;   // the retry restarts polling
         if(++tries>3 || n>0) show('Saving for offline… '+Math.min(99,Math.floor(100*n/TOTAL))+'%%');
         setTimeout(poll,1000);
       });
