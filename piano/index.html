@@ -133,9 +133,11 @@ const FREE_MAX_HOLD_MS=6000;   // a resting palm must not drone forever
 const FREE_VOICES = {
   bass:{shift:-24}, cello:{shift:-12}, flute:{shift:0}, electro:{shift:0},
   laser:{shift:0}, robot:{shift:0}, monster:{shift:-24}, alien:{shift:12},
+  duck:{shift:0}, goblins:{shift:0},
 };
 const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112,
-                     laser:.14, robot:.155, monster:.089, alien:.12 };
+                     laser:.14, robot:.155, monster:.089, alien:.12,
+                     duck:.6, goblins:.14 };
 
   // The electro voice's echo: one feedback delay on the piano bus, built once.
   function pianoEcho(ac,bus) {
@@ -274,6 +276,63 @@ const FREE_LEVEL = { bass:.18, cello:.112, flute:.118, electro:.112,
       env.gain.linearRampToValueAtTime(vol,t0+.08);
       if (echo) rel.connect(echo);
       tau=.08;
+    } else if (voice==='duck') {
+      // A duck: a buzzy, nasal "wak" on the key's pitch. Each quack sags in
+      // pitch and its formant opens then shuts; a held key keeps quacking
+      // every 300 ms - quack quack quack.
+      const nose=ac.createBiquadFilter(); nose.type='bandpass'; nose.Q.value=2.2;
+      const honk=ac.createBiquadFilter(); honk.type='peaking';
+      honk.frequency.value=2600; honk.Q.value=2; honk.gain.value=9;
+      const rasp=ac.createGain(); rasp.gain.value=.7;
+      const rl=ac.createOscillator(), rg=ac.createGain(); rl.type='square'; rl.frequency.value=38;
+      rg.gain.value=.3; rl.connect(rg); rg.connect(rasp.gain); rl.start(t0); nodes.push(rl);
+      nose.connect(honk); honk.connect(rasp); rasp.connect(env);
+      const a=osc('sawtooth',f,1,nose), b=osc('square',f*1.006,.5,nose), P=.3;
+      const qv=vol*Math.pow(f/440,-.55);                 // high quacks are brighter: even them out
+      const bf=Math.max(f*2,900);
+      for (let i=0;i*P<FREE_MAX_HOLD_MS/1000+.2;i++) {
+        const t=t0+i*P;
+        for (const o of [a,b]) {
+          const k=o===a?1:1.006;
+          o.frequency.setValueAtTime(f*k*1.12,t);
+          o.frequency.exponentialRampToValueAtTime(f*k*.86,t+.2);
+        }
+        nose.frequency.setValueAtTime(bf*.6,t);
+        nose.frequency.exponentialRampToValueAtTime(bf*1.5,t+.05);
+        nose.frequency.exponentialRampToValueAtTime(bf*.7,t+.2);
+        env.gain.setValueAtTime(0,t);
+        env.gain.linearRampToValueAtTime(qv,t+.012);
+        env.gain.setValueAtTime(qv,t+.1);
+        env.gain.exponentialRampToValueAtTime(qv*.004,t+.22);
+      }
+      tau=.03;
+    } else if (voice==='goblins') {
+      // Like General MIDI #102, FX 6 (Goblins): a dark pad that swells in
+      // slowly while a pair of vowel formants gurgle and mutter underneath it,
+      // two irregular wobbles that never quite line up, into the long hall.
+      const pad=ac.createGain(); pad.gain.value=.5;
+      const lp=ac.createBiquadFilter(); lp.type='lowpass'; lp.Q.value=1;
+      lp.frequency.setValueAtTime(f*2,t0); lp.frequency.linearRampToValueAtTime(Math.min(5000,f*7),t0+1.2);
+      pad.connect(lp);
+      osc('sawtooth',f,1,pad); osc('sawtooth',f*.996,1,pad); osc('square',f/2,.6,pad);
+      const mut=ac.createGain(); mut.gain.value=.9;
+      const vowel=(hz,q,amp)=>{
+        const bp=ac.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=hz; bp.Q.value=q;
+        const g=ac.createGain(); g.gain.value=amp; mut.connect(bp); bp.connect(g); g.connect(lp); return bp;
+      };
+      const f1=vowel(520,7,1.6), f2=vowel(1250,9,1.2);
+      osc('sawtooth',f,1,mut); osc('sawtooth',f*1.008,.8,mut);
+      for (const [bp,depth] of [[f1,260],[f2,600]])
+        for (const [rate,d] of [[5.3,.6],[7.9,.4],[.37,.8]]) {
+          const l=ac.createOscillator(), g=ac.createGain();
+          l.frequency.value=rate*(bp===f2?1.13:1); g.gain.value=depth*d;
+          l.connect(g); g.connect(bp.frequency); l.start(t0); nodes.push(l);
+        }
+      const s=ac.createGain(); s.gain.value=.5; lp.connect(env);
+      if (hallIn) { env.connect(s); s.connect(hallIn); }
+      env.gain.linearRampToValueAtTime(vol*.35,t0+.08);
+      env.gain.linearRampToValueAtTime(vol,t0+.7);
+      tau=.35;
     } else {
       // Electro: a detuned saw pair over a square an octave down, through a
       // resonant filter that sweeps down from bright, into the echo.
@@ -354,6 +413,7 @@ const SOUNDS=[
   ['marimba','Marimba'],['xylo','Xylophone'],['glock','Bells'],['organ','Pipe Organ'],
   ['bass','Bass'],['cello','Cello'],['flute','Flute'],['electro','Electro'],
   ['laser','Laser'],['robot','Robot'],['monster','Monster'],['alien','Alien'],
+  ['duck','Duck'],['goblins','Goblins'],
 ];
 const CYCLE=SOUNDS.slice(1);
 let voice='piano';

@@ -21,7 +21,10 @@ carries on where the cycle left off. Every visit starts on the piano.
 
 The order: Choir, Real Piano, Harp, Violin, String Orchestra, Trumpet, Clarinet, Marimba,
 Xylophone, Bells, Pipe Organ, then the synthesised ones: Bass, Cello, Flute, Electro, Laser, Robot,
-Monster, Alien. The synthesised code is a copy of the main app's, so a change there does not reach here.
+Monster, Alien, Duck, Goblins. Bass through Alien are a copy of the main app's code, so a change there does not reach here; Duck and Goblins are on this page only.
+
+**Duck:** a buzzy, nasal quack on each key, sagging in pitch; hold a key and it keeps quacking.
+**Goblins:** modelled on General MIDI #102, FX 6 (Goblins): a dark pad that swells in slowly with gurgling vowel sounds underneath, in the long hall.
 
 **Choir:** every key is a full SATB choir. Sopranos and altos sing the note, and tenors and basses
 sing it an octave below. Each section sums several real singers from both a forte and a mezzo-forte
